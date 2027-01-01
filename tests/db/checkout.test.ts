@@ -600,6 +600,31 @@ test("allows exactly one of two buyers to reserve the last unit", async () => {
   expect(active[0]?.quantity).toBe(1);
 });
 
+test("concurrent confirmations of one quote create one order, reservation and receipt", async () => {
+  const setup = await setupStore({ onHand: 5 });
+  const actor = buyer(setup.storeId);
+  const quote = await addDetailsAndPrepare(actor, setup);
+  const input = { checkoutKey: quote.checkoutKey, expectedVersion: quote.version };
+  const second = openDatabase(disposable.url);
+  try {
+    const results = await Promise.allSettled([
+      confirmCheckout(db, actor, input),
+      confirmCheckout(second.db, actor, input),
+    ]);
+    const confirmations = results.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+    expect(new Set(confirmations.map(({ order }) => order.id)).size).toBe(1);
+    expect(confirmations.filter(({ replayed }) => replayed)).toHaveLength(1);
+    expect(await counts()).toEqual({ orders: 1, lines: 1, reservations: 1, intents: 1 });
+    const [reservation] = await db.select().from(inventoryReservations);
+    expect(reservation).toMatchObject({ status: "active", quantity: 1 });
+  } finally {
+    await second.close();
+  }
+});
+
 test("replays the same order, scopes My Orders and rejects a wrong buyer", async () => {
   const setup = await setupStore({ onHand: 5 });
   const actor = buyer(setup.storeId);
