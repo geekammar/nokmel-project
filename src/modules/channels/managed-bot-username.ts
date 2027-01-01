@@ -30,22 +30,22 @@ function latinStem(value: string): string {
   }).join("").toLowerCase().replace(/^[^a-z]+/, "");
 }
 
-/** Exact lowercase storage matches normalized Telegram events.
- * Prefer name+bot, then name+storebot on a local conflict. A short
- * discriminator is needed only after both readable suggestions conflict.
- * Telegram remains the authority on actual username availability.
- */
-export function suggestedStoreBotUsername(name: string, nameEn?: string | null, retry = 0, discriminator = ""): string {
-  const stem = (nameEn ? latinStem(nameEn) : "") || latinStem(name) || "nokmel";
-  const suffix = retry === 0 && stem.length >= 2 ? "bot" : "storebot";
-  const tail = retry >= 2 ? discriminator.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6) : "";
-  const prefix = stem.slice(0, 32 - suffix.length - tail.length);
-  return prefix + tail + suffix;
+// Telegram alone checks availability. Keep suggestions short and editable.
+function storeStem(name: string, nameEn?: string | null) {
+  return ((nameEn ? latinStem(nameEn) : "") || latinStem(name) || "nokmel").slice(0, 16);
 }
 
-/** Keep the Telegram bot suffix intact as local conflicts add digits. */
-export function suggestedAssistantUsername(name: string, nameEn?: string | null, digits = ""): string {
-  const stem = (nameEn ? latinStem(nameEn) : "") || latinStem(name) || "nokmel";
-  const tail = digits.replace(/\D/g, "").slice(0, 4);
-  return stem.slice(0, 16 - tail.length) + tail + "agentbot";
+export function suggestedStoreBotUsername(name: string, nameEn?: string | null): string {
+  const stem = storeStem(name, nameEn);
+  return stem + (stem.length < 2 ? "storebot" : "bot");
+}
+
+export function suggestedAssistantUsername(name: string, nameEn?: string | null): string {
+  return storeStem(name, nameEn) + "agentbot";
+}
+
+// Before proof the unique database key identifies an attempt, not a bot.
+// ':' is outside Telegram's alphabet. Older rows and proven identities are plain.
+export function creationUsername(key: string): string {
+  return key.split(":", 1)[0];
 }

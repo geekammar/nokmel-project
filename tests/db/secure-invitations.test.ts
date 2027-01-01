@@ -412,7 +412,10 @@ test.each(["staging", "production"] as const)("Discovery %s one-step invitation,
     const merchant=await authenticateSession(db,accepted.session.sessionToken);
     expect(merchant).not.toBeNull();
     const storeId=first.store.id;
-    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).rejects.toMatchObject({code:"store_not_ready"});
+    expect(await db.select().from(stores).where(eq(stores.id,storeId))).toMatchObject([
+      {status:"active",orderIntakeEnabled:true,orderIntakeRevision:1},
+    ]);
+    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).resolves.toEqual({status:"active",changed:false});
     // The accepted invitation already grants lazy managed enrollment; no second approval.
     await db.transaction(async tx=>ensureStagingInviteEnrollment(tx,storeId,accepted.user.id,new Date()));
     expect(await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId,storeId)))
@@ -423,7 +426,7 @@ test.each(["staging", "production"] as const)("Discovery %s one-step invitation,
     const [product]=await db.insert(products).values({storeId,categoryId:category.id,slug:"tea",nameAr:"شاي",nameEn:"Tea",status:"published",createdBy:accepted.user.id}).returning();
     const [sku]=await db.insert(productSkus).values({storeId,productId:product.id,code:"tea",priceMinor:100}).returning();
     await db.insert(inventory).values({storeId,skuId:sku.id,onHand:2});
-    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).resolves.toEqual({status:"active",changed:true});
+    await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).resolves.toEqual({status:"active",changed:false});
     await expect(changeStoreControl(db,principal,{storeId,command:"pause",expectedRevision:1,operationKey:randomUUID()})).resolves.toMatchObject({store:{acceptingNewOrders:false}});
     await expect(launchDiscoveryStore(db,merchant!,storeId,randomUUID())).rejects.toMatchObject({code:"forbidden"});
     await expect(changeStoreControl(db,principal,{storeId,command:"suspend",expectedRevision:2,operationKey:randomUUID()})).resolves.toMatchObject({store:{lifecycleStatus:"suspended",acceptingNewOrders:false}});
@@ -464,7 +467,7 @@ test.each(["staging", "production"] as const)("Discovery %s link-only invitation
     const accepted = await acceptInvitation(db, { token: link.token, password, email: "selected@example.test", storeName: "New shop" });
     expect(accepted.user.email).toBe("selected@example.test");
     expect(accepted.store).toEqual({ id: old.store.id, name: "New shop" });
-    expect(await db.select().from(stores).where(eq(stores.id, old.store.id))).toMatchObject([{ status: "draft" }]);
+    expect(await db.select().from(stores).where(eq(stores.id, old.store.id))).toMatchObject([{ status: "active", orderIntakeEnabled: true, orderIntakeRevision: 1 }]);
     await expect(acceptInvitation(db, { token: link.token, password, email: "another@example.test", storeName: "Other" })).rejects.toMatchObject({ code: "invitation_used" });
     const audit = await db.select().from(administrativeAuditEvents).where(eq(administrativeAuditEvents.targetId, link.invitation.id));
     expect(audit.map(event => event.action)).not.toContain("invitation.verify_recipient");

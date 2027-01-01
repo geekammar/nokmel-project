@@ -85,7 +85,7 @@ export async function discoveryStorefrontStart(
 
   if (store.status === "draft") {
     await tx.update(stores).set({
-      status: "active", orderIntakeEnabled: false,
+      status: "active", // Preserve the existing intake flag, including any explicit stop.
       orderIntakeRevision: sql`${stores.orderIntakeRevision} + 1`, updatedAt: now,
     }).where(and(eq(stores.id, bot.storeId), eq(stores.status, "draft")));
     await appendAdministrativeAudit(tx, {

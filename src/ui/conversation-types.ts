@@ -58,6 +58,7 @@ export type EndpointStatus =
 export type RouteReadinessDto = {
   featureEnabled: boolean;
   dashboardOnly?: true;
+  hasDeliveryPreference?: boolean;
   merchantRelayDisabled: boolean;
   storeBotFallbackEnabled: boolean;
   primary: "notification_bot" | "store_bot" | "dashboard";

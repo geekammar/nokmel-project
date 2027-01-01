@@ -1,3 +1,4 @@
+import { creationUsername } from "./managed-bot-username";
 import { SWITCH_PENDING, switchSafe } from "./managed-account-switch";
 import { isManagerIdentity } from "./manager-identities";
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
@@ -138,7 +139,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
   if (originalEvent.type === "updated" && (input.purpose === "merchant" || discovery) && originalEvent.username) {
     const possible = await db.select({ id: managedBotAttempts.id, challenge: managedBotAttempts.challengeCiphertext }).from(managedBotAttempts).where(and(
       scope, gt(managedBotAttempts.expiresAt, now),
-      eq(managedBotAttempts.telegramUserId, originalEvent.userId), eq(managedBotAttempts.suggestedUsername, originalEvent.username),
+      eq(managedBotAttempts.telegramUserId, originalEvent.userId),
+      sql`split_part(${managedBotAttempts.suggestedUsername}, ':', 1) = ${originalEvent.username}`,
       isNull(managedBotAttempts.childBotId), notHistoricalRecovery,
       discovery ? undefined : isNull(managedBotAttempts.challengeCiphertext),
       isNotNull(managedBotAttempts.managerStartUpdateId),
@@ -507,7 +509,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
           ? and(isNotNull(managedBotAttempts.challengeCiphertext), isNotNull(managedBotAttempts.managerStartUpdateId))
           : undefined;
       const exactMatches = await tx.select().from(managedBotAttempts).where(and(
-        eligible, eq(managedBotAttempts.suggestedUsername, event.username), updateProof,
+        eligible, sql`split_part(${managedBotAttempts.suggestedUsername}, ':', 1) = ${event.username}`, updateProof,
       )).limit(2);
       if (exactMatches.length > 1) return;
       let candidate = exactMatches[0];
@@ -551,8 +553,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         }).where(eq(managedBotAttempts.id, attempt.id));
         return;
       }
-      // The generated username disambiguates concurrent requests from the same
-      // Telegram user. The authenticated manager and numeric user/bot IDs bind it.
+      // Never persist the provisional key as the verified child identity.
       await tx.update(managedBotAttempts).set({
         childBotId: event.botId, suggestedUsername: event.username, challengeCiphertext: null,
         managerStartUpdateId: parseManagedCreationCandidate(attempt.managerStartUpdateId)?.proof ?? attempt.managerStartUpdateId,
@@ -747,7 +748,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       suggestedName: input.purpose === "merchant"
         ? `${Array.from(request.name.trim()).slice(0, 39).join("").trim()} AgentBot`
         : Array.from(request.name).slice(0, 48).join(""),
-      suggestedUsername: request.attempt.suggestedUsername,
+      suggestedUsername: creationUsername(request.attempt.suggestedUsername),
     });
     console.info("Managed bot creation request sent.", { purpose: input.purpose, kind: event.challenge ? "challenge" : "verified-resume" });
     await db.update(managedBotAttempts).set({
