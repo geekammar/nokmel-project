@@ -1,3 +1,4 @@
+import { SWITCH_PENDING, switchSafe } from "./managed-account-switch";
 import { isManagerIdentity } from "./manager-identities";
 import { isDiscoveryProductionEnabled } from "@/shared/staging-discovery";
 import { hasStageManagedPolicy, stagingManagedEnrollment } from "@/shared/staging-managed";
@@ -679,7 +680,17 @@ export async function handleManagedBotWebhook(db: Database, input: {
       eq(managedBotEnrollments.ownerId, candidate.ownerId),
       eq(managedBotEnrollments.status, "active"),
     )).for("update").limit(1);
-    if (!enrollment || (enrollment.telegramUserId && enrollment.telegramUserId !== event.userId) ||
+    if (priorRawMarker === SWITCH_PENDING) {
+      if (!discovery || !event.challenge || !enrollment?.telegramUserId || attempt.attempt.telegramUserId ||
+          attempt.attempt.provisionedAt || !(await switchSafe(tx, candidate.storeId, candidate.id, now))) {
+        return guide("switch_unavailable");
+      }
+      if (enrollment.telegramUserId === event.userId) return guide("switch_same_account");
+      await tx.update(managedBotEnrollments).set({ telegramUserId: event.userId }).where(and(
+        eq(managedBotEnrollments.storeId, candidate.storeId), eq(managedBotEnrollments.ownerId, candidate.ownerId),
+        eq(managedBotEnrollments.status, "active"), eq(managedBotEnrollments.telegramUserId, enrollment.telegramUserId),
+      ));
+    } else if (!enrollment || (enrollment.telegramUserId && enrollment.telegramUserId !== event.userId) ||
         (!event.challenge && enrollment.telegramUserId !== event.userId)) return guide("enrollment_or_actor_mismatch");
     if (!enrollment.telegramUserId) await tx.update(managedBotEnrollments).set({ telegramUserId: event.userId })
       .where(and(eq(managedBotEnrollments.storeId, candidate.storeId), eq(managedBotEnrollments.ownerId, candidate.ownerId), isNull(managedBotEnrollments.telegramUserId)));
@@ -690,7 +701,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       }),
       managerStartUpdateId: pendingMarker,
     }).where(eq(managedBotAttempts.id, attempt.attempt.id));
-    return { ...attempt, priorRawMarker };
+    return { ...attempt, priorRawMarker: priorRawMarker === SWITCH_PENDING ? null : priorRawMarker };
   });
   if (request && "reason" in request) {
     // A private, authenticated manager update requested Start but did not
@@ -702,7 +713,11 @@ export async function handleManagedBotWebhook(db: Database, input: {
     try {
       await (input.managerNotice ?? input.provider).sendMessage({
         token: manager.token, chatId: event.userId,
-        text: event.challenge
+        text: request.reason === "switch_same_account"
+          ? (ar ? "اختر الحساب الجديد في Telegram ثم افتح الرابط الجديد من نكمل." : "Select the new Telegram account and open the new link from Nokmel.")
+          : discovery && request.reason === "enrollment_or_actor_mismatch" && event.challenge
+          ? (ar ? "الحساب مختلف. اختر «استخدام حساب Telegram آخر» في نكمل ثم افتح الرابط الجديد." : "Different account. Choose “Use another Telegram account” in Nokmel and open the new link.")
+          : event.challenge
           ? (ar
             ? "إن سبق لك الربط، استخدم حساب Telegram نفسه واضغط /resume هنا. للربط أول مرة أو إذا تعذّر الاستئناف، اختر «تعذّر فتح الإنشاء؟» في نكمل وانسخ أمر الربط إلى هذه المحادثة فقط."
             : "If you linked before, use the same Telegram account and tap /resume here. For first setup or if resume fails, choose “Can’t open creation?” in Nokmel and copy the linking command into this chat only.")

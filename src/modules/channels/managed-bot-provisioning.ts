@@ -1,3 +1,4 @@
+import { SWITCH_PENDING, switchEnabled, switchSafe } from "./managed-account-switch";
 import { isManagerIdentity } from "./manager-identities";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { CANCELLED_MANAGED_PREFIX, findKnownHistoricalRecovery, historicalRecoveryEnabled, historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
@@ -6,7 +7,7 @@ import { suggestedStoreBotUsername } from "./managed-bot-username";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import {
-  channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, providerBotClaims, stores,
+  managedBotEnrollments, channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, providerBotClaims, stores,
   type ManagedBotAttempt,
 } from "@/db/schema";
 import type { Database, Executor } from "@/db/types";
@@ -100,7 +101,7 @@ function assertOwner(attempt: ManagedBotAttempt, ownerId: string) {
   if (attempt.ownerId !== ownerId) throw new AppError("forbidden", 403);
 }
 
-export async function managedBotAttempt(db: Database, input: ManagedRequest & { start: boolean }) {
+export async function managedBotAttempt(db: Database, input: ManagedRequest & { start: boolean; switchAttemptId?: string }) {
   const manager = managedBotConfig(input.purpose);
   const now = input.now ?? new Date();
   const result = await db.transaction(async (tx) => {
@@ -130,10 +131,38 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     }
 
     const [current] = await findAttempt(tx, input, manager.botId, now);
+    if (input.switchAttemptId !== undefined) {
+      if (input.start || !current || current.id !== assertUuid(input.switchAttemptId, "attemptId")) throw new AppError("conflict", 409);
+      assertOwner(current, input.owner.userId);
+      const [locked] = await tx.select().from(managedBotAttempts).where(and(
+        eq(managedBotAttempts.id, current.id), isNull(managedBotAttempts.revokedAt),
+        isNull(managedBotAttempts.provisionedAt), isNull(managedBotAttempts.childBotId),
+        isNull(managedBotAttempts.telegramUserId), isNotNull(managedBotAttempts.challengeCiphertext),
+        gt(managedBotAttempts.expiresAt, now),
+      )).for("update");
+      if (!locked || (locked.managerStartUpdateId !== null && locked.managerStartUpdateId !== SWITCH_PENDING) ||
+          !(await switchSafe(tx, input.storeId, locked.id, now))) throw new AppError("conflict", 409);
+      const [binding] = await tx.select().from(managedBotEnrollments).where(and(
+        eq(managedBotEnrollments.storeId, input.storeId), eq(managedBotEnrollments.ownerId, input.owner.userId),
+        eq(managedBotEnrollments.status, "active"),
+      )).for("update");
+      if (!binding?.telegramUserId) throw new AppError("conflict", 409);
+      if (locked.managerStartUpdateId === SWITCH_PENDING) return { kind: "live", attempt: locked } as const;
+      // Invalidate every previously copied link. Consent alone never clears the old account.
+      const secret = generateChannelSecret();
+      const [rotated] = await tx.update(managedBotAttempts).set({
+        challengeHash: hashChannelSecret(secret), challengeCiphertext: encryptChannelSecret(secret),
+        managerStartUpdateId: SWITCH_PENDING,
+      }).where(eq(managedBotAttempts.id, locked.id)).returning();
+      return { kind: "live", attempt: rotated } as const;
+    }
     if (current) {
       assertOwner(current, input.owner.userId);
       const known = await findKnownHistoricalRecovery(tx, current, now);
-      return { kind: "live", attempt: current, known } as const;
+      const [binding] = switchEnabled() && !current.telegramUserId && current.challengeCiphertext
+        ? await tx.select({ actor: managedBotEnrollments.telegramUserId }).from(managedBotEnrollments)
+          .where(eq(managedBotEnrollments.storeId, input.storeId)).limit(1) : [];
+      return { kind: "live", attempt: current, known, canSwitch: !!binding?.actor } as const;
     }
     // A proven child bound to this store, purpose and owner resumes the same
     // bot for either role instead of creating a duplicate on retry.
@@ -206,7 +235,9 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
   const known = "known" in result ? result.known ?? null : null;
   return result.kind === "expired"
     ? expiredView(result.attempt, known)
-    : ownerView(result.attempt, manager.username, known);
+    : { ...ownerView(result.attempt, manager.username, known),
+        ...("canSwitch" in result && result.canSwitch ? { canSwitch: true } : {}),
+        ...(result.attempt.managerStartUpdateId === SWITCH_PENDING ? { switching: true } : {}) };
 }
 
 /** Cancel the exact unfinished manager attempt without touching a provider or

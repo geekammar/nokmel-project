@@ -24,6 +24,11 @@ export async function POST(
     if (access.role !== "owner" || !allowsStagingManagedOwner(storeId, principal.userId)) throw new AppError("forbidden", 403);
     const body = await readJsonObject(request);
     const input = { storeId, owner: principal, purpose };
+    if (body.action === "switch-account") {
+      if (typeof body.attemptId !== "string" || body.confirm !== true) throw new AppError("invalid_input", 400);
+      const attempt = await managedBotAttempt(db, { ...input, start: false, switchAttemptId: body.attemptId });
+      return apiJson({ attempt });
+    }
     if (body.action === "status" || body.action === "start") {
       const attempt = await managedBotAttempt(db, { ...input, start: body.action === "start" });
       // Only a successful, eligible owner's explicit start may restore a missing
