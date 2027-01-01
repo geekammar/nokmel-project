@@ -361,7 +361,10 @@ test("a draft store mid-setup shows the store bot as the next step", async ({ pa
   await expect(page.locator('[data-merchant-v2="next-step-link"]')).toHaveText("Connect your bot");
   await expect(page.locator('[data-merchant-v2-row="step-preview"]')).toBeVisible();
   // Identity and catalog are done; the bot step and preview are not.
-  await expect(page.getByText("Done")).toHaveCount(2);
+  await expect(page.locator('[data-merchant-v2="home-m09"]').getByText("Done")).toHaveCount(2);
+  await expect(page.locator('[data-launch-task="activity"]')).toHaveAttribute("data-complete", "true");
+  await expect(page.locator('[data-launch-task="product"]')).toHaveAttribute("data-complete", "true");
+  await expect(page.locator('[data-launch-task="telegram"]')).toHaveAttribute("aria-current", "step");
   await expectNoHorizontalScroll(page, 360);
 
   const storeId = storeIdOf(page);
