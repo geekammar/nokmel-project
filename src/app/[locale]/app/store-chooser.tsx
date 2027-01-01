@@ -8,8 +8,8 @@ import { listStoresForMerchant } from "@/modules/stores";
 import { AuthShellV2, StoreChooserV2, type ChooserStore } from "@/ui/merchant-v2/auth";
 import { pageCsrfToken, requireUserPage } from "../_lib/page-session";
 
-export async function MerchantStoreChooser({ locale, destination }: {
-  locale: Locale; destination?: "orders" | "conversations";
+export async function MerchantStoreChooser({ locale, destination, guided }: {
+  locale: Locale; guided?: boolean; destination?: "orders" | "conversations";
 }) {
   const path = destination ? `/app/shortcuts/${destination}` : "/app";
   const principal = await requireUserPage(locale, destination ? `/${locale}${path}` : undefined);
@@ -19,7 +19,7 @@ export async function MerchantStoreChooser({ locale, destination }: {
     ? allStores.filter((store) => conversationsEnabled(store.id))
     : allStores;
   function href(id: string) {
-    return `/${locale}/app/stores/${id}${destination ? "/" + destination : ""}`;
+    return `/${locale}/app/stores/${id}${destination ? "/" + destination : guided ? "?setup=activity" : ""}`;
   }
   if (filteredStores.length === 1) redirect(href(filteredStores[0].id));
   if (destination && !filteredStores.length) redirect(`/${locale}/app`);

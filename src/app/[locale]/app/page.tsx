@@ -4,8 +4,8 @@ import { MerchantStoreChooser } from "./store-chooser";
 
 export const dynamic = "force-dynamic";
 
-export default async function MerchantAppPage({ params }: PageProps<"/[locale]/app">) {
+export default async function MerchantAppPage({ params, searchParams }: PageProps<"/[locale]/app">) {
   const { locale } = await params;
   if (!isLocale(locale)) notFound();
-  return <MerchantStoreChooser locale={locale} />;
+  return <MerchantStoreChooser locale={locale} guided={(await searchParams).setup === "activity"} />;
 }

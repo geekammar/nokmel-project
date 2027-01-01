@@ -81,7 +81,7 @@ export default async function MerchantProductsPage({
   return (
     <div className={catalogStyles.stack}>
       {creating ? (
-        <Link className={`${catalogStyles.backLink} workspace-back`} href={listHref}>
+        <Link className={`${catalogStyles.backLink} workspace-back`} href={query.guided === "launch" ? `/${locale}/app/stores/${storeId}?setup=guide` : listHref}>
           <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
           <span>{copy.products.backToProducts}</span>
         </Link>
@@ -94,6 +94,7 @@ export default async function MerchantProductsPage({
 
       {creating ? (
         <ProductCreateView
+          guided={query.guided === "launch"}
           key={`${principal.userId}:${storeId}`}
           listContext={listContext}
           userId={principal.userId}

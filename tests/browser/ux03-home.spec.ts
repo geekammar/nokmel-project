@@ -845,3 +845,32 @@ test("captures home states at RTL/LTR and dark viewports", async ({ browser }, i
   });
   await context.close();
 });
+
+for (const locale of ["ar", "en"] as const) {
+  test(`${locale}: existing active shops can resume setup without resetting intake or opening settings`, async ({ page }) => {
+    const id = await createOrderStore("active", []);
+    const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+    try {
+      await db.update(stores).set({ orderIntakeEnabled: false }).where(eq(stores.id, id));
+    } finally {
+      await close();
+    }
+    const base = `/${locale}/app/stores/${id}`;
+    await page.setViewportSize({ width: 360, height: 800 });
+    await login(page, "merchant-d@example.test", locale);
+    await page.goto(base);
+    await page.locator('[data-launch="resume"] a').click();
+    await expect(page.locator('[data-launch="paused"]')).toBeVisible();
+    await expect(page.locator("[data-launch-task]")).toHaveCount(5);
+    await expectNoHorizontalScroll(page, 360);
+    for (const task of ["activity", "product", "telegram", "shipping", "payments"]) {
+      const link = page.locator(`[data-launch-task="${task}"]`);
+      if (task === "product" && await link.getAttribute("data-complete") === "true") continue;
+      await link.click();
+      await expect(page.locator('[data-launch="step"]')).toBeVisible();
+      expect(page.url()).not.toContain("/settings");
+      await page.locator('[data-launch="step"] > a').first().click();
+      await expect(page.locator('[data-launch="paused"]')).toBeVisible();
+    }
+  });
+}

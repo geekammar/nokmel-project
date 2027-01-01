@@ -28,7 +28,9 @@ export const dynamic = "force-dynamic";
 
 export default async function MerchantPaymentsSettingsPage({
   params,
+  searchParams,
 }: PageProps<"/[locale]/app/stores/[storeId]/settings/payments">) {
+  const guided = (await searchParams).guided === "launch";
   const { locale, storeId } = await params;
   if (!isLocale(locale)) notFound();
   const principal = await requireUserPage(locale, `/${locale}/app/stores/${storeId}/settings/payments`);
@@ -83,7 +85,7 @@ export default async function MerchantPaymentsSettingsPage({
 
   return (
     <div className={paymentsStyles.workspace} data-merchant-v2="payments-page">
-      <SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.payments} />
+      {!guided && (<SettingsHeadingV2 locale={locale} storeId={storeId} {...dashboard.pages.payments} />)}
       {store.status === "suspended" ? (
         <MerchantNotice className={paymentsStyles.noticeIsolate} tone="warning" icon="lock">
           {copy.suspended}

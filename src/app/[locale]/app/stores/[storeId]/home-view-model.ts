@@ -80,7 +80,7 @@ export type SuspendedHome = {
 
 export type HomeViewModel = (DraftHome | ActiveHome | SuspendedHome) & { canWrite: boolean };
 
-function identityComplete(settings: {
+export function identityComplete(settings: {
   nameAr: string;
   nameEn: string;
   greetingAr: string;

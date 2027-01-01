@@ -1,5 +1,6 @@
 "use client";
 
+import { storefrontPresets, matchStorefrontPreset, presetLabelOverrides } from "./storefront-presets";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import type { CatalogCopy } from "@/i18n/catalog";
@@ -67,6 +68,7 @@ type SavedSettings = Settings & { storeId: string; revision: number };
  * the full canonical payload with expectedRevision + operationKey.
  */
 export function StorefrontSettingsV2({
+  guided = false,
   locale,
   storeId,
   settings,
@@ -84,6 +86,7 @@ export function StorefrontSettingsV2({
   smartEligibility,
 }: {
   storeId: string;
+  guided?: boolean;
   settings: Settings;
   locale: "ar" | "en";
   csrf: string;
@@ -119,7 +122,7 @@ export function StorefrontSettingsV2({
     defaultLocale: settings.defaultLocale,
     coverMediaId: settings.coverMediaId,
   };
-  const draft = useSettingsDraft("storefront", initial, settings.settingsRevision);
+  const draft = useSettingsDraft(guided ? "launch-profile" : "storefront", initial, settings.settingsRevision);
   const {
     nameAr,
     nameEn,
@@ -216,12 +219,59 @@ export function StorefrontSettingsV2({
         setCoverJustSavedAttached(true);
       }
       setStatus(copy.saved);
+      if (guided) {
+        window.location.assign(`/${locale}/app/stores/${storeId}?setup=guide`);
+        return;
+      }
       router.refresh();
     } else if (result.kind === "error") {
       const caught = result.error;
       setError(errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       setFieldError(caught instanceof ApiClientError ? caught.field ?? null : null);
     }
+  }
+
+  if (guided) {
+    const selected = matchStorefrontPreset(labelOverrides);
+    const locked = disabled || pending || coverPending;
+    const fields = ["nameAr", "nameEn", "greetingAr", "greetingEn", "supportPhone"] as const;
+    return (
+      <form className={styles.formRoot} onSubmit={submit} data-launch="profile">
+        <section className={styles.sectionCard}>
+          <h2 className={styles.sectionTitle}>{ar ? "ماذا تبيع؟" : "What do you sell?"}</h2>
+          <p>{ar ? "حفظ اختيار جديد يستبدل تسميات الأزرار بالعربية والإنجليزية ويضبط التسليم التلقائي للمنتجات الجديدة فقط. لن تتغير منتجاتك الحالية." : "Saving a new choice replaces both languages’ button labels and sets the delivery default for new products. Existing products stay unchanged."}</p>
+          <div className={styles.fieldGrid}>
+            {storefrontPresets.map(({ id, title, example }) => (
+              <button type="button" key={id} aria-pressed={selected === id} data-activity={id}
+                className={selected === id ? "button" : "button button-secondary"}
+                disabled={locked} onClick={() => {
+                  draft.change("labelOverrides", presetLabelOverrides(id));
+                  draft.change("automaticDeliveryDefault", id === "courses" || id === "digital");
+                }}>
+                <span>{selected === id ? "✓ " : ""}{title[locale]}<br /><small>{example[locale]}</small></span>
+              </button>
+            ))}
+          </div>
+          {automaticDeliveryDefault && <p>{ar ? "التسليم التلقائي يحتاج محتوى وطريقة دفع متوافقة. اختيار النشاط وحده لا يفعّل البيع الرقمي." : "Automatic delivery requires content and compatible payment. This choice alone does not enable digital checkout."}</p>}
+          <details open={fields.some(key => !draft.values[key] || fieldError === key)}>
+            <summary>{ar ? "اسم المتجر والترحيب والتواصل" : "Store name, welcome and contact"}</summary>
+            {fields.map(key => (
+              <label className={styles.field} key={key}>
+                {copy[key]}
+                <input className={styles.input} value={draft.values[key]} dir="auto"
+                  type={key === "supportPhone" ? "tel" : "text"} disabled={locked}
+                  onChange={event => draft.change(key, event.target.value)} />
+              </label>
+            ))}
+          </details>
+          {error && <p role="alert">{error}</p>}
+          {(!online || blocked) && <p role="alert">{ar ? "تحقق من الاتصال وأعد تحميل الصفحة لمراجعة آخر حفظ." : "Check your connection and reload to review the last save."}</p>}
+          <button type="submit" className="button" disabled={locked || !draft.dirty || !online || blocked}>
+            {ar ? "حفظ ومتابعة" : "Save and continue"}
+          </button>
+        </section>
+      </form>
+    );
   }
 
   const smartState = resolveSmartPresentationState(
