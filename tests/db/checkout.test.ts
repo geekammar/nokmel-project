@@ -600,6 +600,31 @@ test("allows exactly one of two buyers to reserve the last unit", async () => {
   expect(active[0]?.quantity).toBe(1);
 });
 
+test("concurrent confirmations of one quote create one order, reservation and receipt", async () => {
+  const setup = await setupStore({ onHand: 5 });
+  const actor = buyer(setup.storeId);
+  const quote = await addDetailsAndPrepare(actor, setup);
+  const input = { checkoutKey: quote.checkoutKey, expectedVersion: quote.version };
+  const second = openDatabase(disposable.url);
+  try {
+    const results = await Promise.allSettled([
+      confirmCheckout(db, actor, input),
+      confirmCheckout(second.db, actor, input),
+    ]);
+    const confirmations = results.map((result) => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+    expect(new Set(confirmations.map(({ order }) => order.id)).size).toBe(1);
+    expect(confirmations.filter(({ replayed }) => replayed)).toHaveLength(1);
+    expect(await counts()).toEqual({ orders: 1, lines: 1, reservations: 1, intents: 1 });
+    const [reservation] = await db.select().from(inventoryReservations);
+    expect(reservation).toMatchObject({ status: "active", quantity: 1 });
+  } finally {
+    await second.close();
+  }
+});
+
 test("replays the same order, scopes My Orders and rejects a wrong buyer", async () => {
   const setup = await setupStore({ onHand: 5 });
   const actor = buyer(setup.storeId);
@@ -741,4 +766,34 @@ test("canonical name travels from cart to exact quote and immutable order withou
   expect((await confirmCheckout(db, actor, confirmation)).replayed).toBe(true);
   expect((await getBuyerOrder(db, actor, order.id))?.lines).toEqual(order.lines);
   expect(await getBuyerOrder(db, buyer(setup.storeId), order.id)).toBeNull();
+});
+
+test("racing adds create one line and a repeated add preserves an edited quantity", async () => {
+  const setup = await setupStore({ onHand: 5 });
+  const actor = buyer(setup.storeId);
+  const input = { productId: setup.product.id };
+  const second = openDatabase(disposable.url);
+  try {
+    const results = await Promise.allSettled([
+      addProductToCart(db, actor, input),
+      addProductToCart(second.db, actor, input),
+    ]);
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+    const first = await getBuyerCart(db, actor);
+    expect(first.items.map((item) => item.quantity)).toEqual([1]);
+    expect(first.cart?.revision).toBe(1);
+    await setCartItemQuantity(db, actor, { skuId: setup.product.skuId, quantity: 3 });
+    const edited = await getBuyerCart(db, actor);
+    expect(edited.items.map((item) => item.quantity)).toEqual([3]);
+    await addProductToCart(second.db, actor, input);
+    expect(await getBuyerCart(db, actor)).toEqual(edited);
+    await setCartItemQuantity(db, actor, { skuId: setup.product.skuId, quantity: 0 });
+    expect((await getBuyerCart(db, actor)).items).toEqual([]);
+    await addProductToCart(second.db, actor, input);
+    expect((await getBuyerCart(db, actor)).items.map((item) => item.quantity)).toEqual([1]);
+  } finally {
+    await second.close();
+  }
 });
