@@ -1,3 +1,4 @@
+import { telegramBuyerChatId } from "./buyer-session";
 import { isManagerIdentity } from "./manager-identities";
 import { and, eq } from "drizzle-orm";
 import type { Database } from "@/db/types";
@@ -141,39 +142,12 @@ export function createNotificationTransport(
     },
 
     async deliverBuyer({ intent }) {
-      const [connection] = await db
-        .select()
-        .from(channelConnections)
-        .where(
-          and(
-            eq(channelConnections.storeId, intent.storeId),
-            eq(channelConnections.provider, "telegram"),
-          ),
-        )
-        .limit(1);
-      if (!connection?.providerBotId || isManagerIdentity(connection.providerBotId, connection.botUsername) || connection.status !== "active") {
-        return { outcome: "terminal", errorCode: "channel_unavailable" };
-      }
-      const [buyer] = await db
-        .select()
-        .from(channelBuyers)
-        .where(
-          and(
-            eq(channelBuyers.id, intent.buyerId),
-            eq(channelBuyers.storeId, intent.storeId),
-            eq(channelBuyers.connectionId, connection.id),
-            eq(channelBuyers.providerBotId, connection.providerBotId),
-          ),
-        )
-        .limit(1);
-      if (!buyer) {
-        return { outcome: "terminal", errorCode: "channel_buyer_missing" };
-      }
-      const actor: BuyerActor = { buyerId: buyer.id, storeId: intent.storeId };
+      const actor: BuyerActor = { buyerId: intent.buyerId, storeId: intent.storeId };
       const order = await getBuyerOrder(db, actor, intent.orderId);
       if (!order) {
         return { outcome: "terminal", errorCode: "order_missing" };
       }
+      let delivery: Awaited<ReturnType<typeof loadReleasedOrderDelivery>>[number] | undefined;
       if (intent.kind === "digital_delivery") {
         const lineId = intent.payload.deliveryLineId;
         if (typeof lineId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(lineId)) {
@@ -181,10 +155,42 @@ export function createNotificationTransport(
         }
         const [content] = await loadReleasedOrderDelivery(db, actor, order.id, lineId);
         if (!content) return { outcome: "terminal", errorCode: "delivery_not_released" };
+        delivery = content;
+      }
+
+      // Resolve the original buyer and the active storefront in one snapshot,
+      // after loading the order. No further database reads before sending.
+      const [route] = await db.select({
+        connection: channelConnections,
+        buyer: {
+          id: channelBuyers.id, connectionId: channelBuyers.connectionId,
+          providerBotId: channelBuyers.providerBotId, providerUserId: channelBuyers.providerUserId,
+          locale: channelBuyers.locale,
+        },
+        labelOverrides: stores.storefrontLabelOverrides,
+      }).from(channelConnections)
+        .innerJoin(stores, eq(stores.id, channelConnections.storeId))
+        .leftJoin(channelBuyers, and(
+          eq(channelBuyers.storeId, channelConnections.storeId),
+          eq(channelBuyers.id, intent.buyerId),
+          eq(channelBuyers.connectionId, channelConnections.id),
+          eq(channelBuyers.providerBotId, channelConnections.providerBotId),
+        ))
+        .where(and(eq(channelConnections.storeId, intent.storeId), eq(channelConnections.provider, "telegram")))
+        .limit(1);
+      const connection = route?.connection;
+      if (!route || !connection?.providerBotId || connection.status !== "active" ||
+          isManagerIdentity(connection.providerBotId, connection.botUsername)) {
+        return { outcome: "terminal", errorCode: "channel_unavailable" };
+      }
+      const buyer = route.buyer;
+      const chatId = telegramBuyerChatId(buyer, connection.id, connection.providerBotId);
+      if (!buyer || !chatId) return { outcome: "terminal", errorCode: "channel_buyer_missing" };
+      if (delivery) {
         try {
           const result = await sendDigitalDelivery(input.provider, {
-            token: botTokenFor(connection), chatId: buyer.providerUserId, locale: buyer.locale,
-          }, content);
+            token: botTokenFor(connection), chatId, locale: buyer.locale,
+          }, delivery);
           if (!Number.isSafeInteger(result.messageId) || result.messageId < 1) {
             return { outcome: "unknown", errorCode: "delivery_response_ambiguous" };
           }
@@ -193,12 +199,7 @@ export function createNotificationTransport(
           return errorResult(error);
         }
       }
-      const [storefront] = await db
-        .select({ labelOverrides: stores.storefrontLabelOverrides })
-        .from(stores)
-        .where(eq(stores.id, intent.storeId))
-        .limit(1);
-      const labels = resolveStorefrontLabels(storefront?.labelOverrides, buyer.locale);
+      const labels = resolveStorefrontLabels(route.labelOverrides, buyer.locale);
       const rendered =
         intent.kind === "wallet_instructions"
           ? renderWalletInstructions(order, { locale: buyer.locale, revision: 0, labels })
@@ -206,7 +207,7 @@ export function createNotificationTransport(
       try {
         const sent = await input.provider.sendMessage({
           token: botTokenFor(connection),
-          chatId: buyer.providerUserId,
+          chatId,
           text: rendered.text,
           entities: rendered.entities,
           keyboard: rendered.keyboard,
