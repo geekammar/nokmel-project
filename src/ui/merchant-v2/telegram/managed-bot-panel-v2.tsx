@@ -333,7 +333,7 @@ export function ManagedBotPanelV2({
       if (!mountedRef.current || fence !== mutationRef.current) return;
       setExpired(false);
       applyAttempt(result.attempt);
-      openNewManagedBotAttempt(result.attempt.managerLink);
+      if (!result.attempt.canSwitch && !result.attempt.switching) openNewManagedBotAttempt(result.attempt.managerLink);
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
       if (!isUncertainTransportError(caught)) clearUncertainOperation(holdId, startEpoch);
@@ -415,7 +415,7 @@ export function ManagedBotPanelV2({
       if (startEpoch !== getUncertainEpoch()) return;
       verifyAfter = isUncertainTransportError(caught);
       if (mountedRef.current && fence === mutationRef.current) {
-        setError(switchAccount && caught instanceof ApiClientError && caught.message === "conflict"
+        setError(switchAccount && caught instanceof ApiClientError && caught.code === "conflict"
           ? (locale === "ar" ? "تعذّر التبديل. راجع البوتات المرتبطة والمحاولات الأخرى أو ابدأ محاولة جديدة إذا انتهت المهلة." : "Cannot switch. Check connected bots and other attempts, or restart if expired.")
           : errorMessage(errors, caught instanceof Error ? caught.message : "internal"));
       }

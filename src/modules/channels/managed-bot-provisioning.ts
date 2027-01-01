@@ -130,6 +130,13 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
       return { kind: "none", attempt: null } as const;
     }
 
+    const canOfferSwitch = async () => {
+      if (!switchEnabled()) return false;
+      const [binding] = await tx.select({ actor: managedBotEnrollments.telegramUserId }).from(managedBotEnrollments)
+        .where(and(eq(managedBotEnrollments.storeId, input.storeId), eq(managedBotEnrollments.ownerId, input.owner.userId),
+          eq(managedBotEnrollments.status, "active"))).limit(1);
+      return !!binding?.actor;
+    };
     const [current] = await findAttempt(tx, input, manager.botId, now);
     if (input.switchAttemptId !== undefined) {
       if (input.start || !current || current.id !== assertUuid(input.switchAttemptId, "attemptId")) throw new AppError("conflict", 409);
@@ -159,10 +166,8 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     if (current) {
       assertOwner(current, input.owner.userId);
       const known = await findKnownHistoricalRecovery(tx, current, now);
-      const [binding] = switchEnabled() && !current.telegramUserId && current.challengeCiphertext
-        ? await tx.select({ actor: managedBotEnrollments.telegramUserId }).from(managedBotEnrollments)
-          .where(eq(managedBotEnrollments.storeId, input.storeId)).limit(1) : [];
-      return { kind: "live", attempt: current, known, canSwitch: !!binding?.actor } as const;
+      const canSwitch = !current.telegramUserId && !!current.challengeCiphertext && !current.managerStartUpdateId && await canOfferSwitch();
+      return { kind: "live", attempt: current, known, canSwitch } as const;
     }
     // A proven child bound to this store, purpose and owner resumes the same
     // bot for either role instead of creating a duplicate on retry.
@@ -223,7 +228,7 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
         createdAt: now,
         expiresAt: new Date(now.getTime() + LINK_ATTEMPT_TTL_MS),
       }).onConflictDoNothing({ target: managedBotAttempts.suggestedUsername }).returning();
-      if (next) return { kind: "live", attempt: next } as const;
+      if (next) return { kind: "live", attempt: next, canSwitch: await canOfferSwitch() } as const;
     }
     throw new AppError("conflict", 409);
   });
