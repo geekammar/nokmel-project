@@ -1,27 +1,13 @@
-# Task reading map
+# Documentation task reading map
 
-| Tier | Read when |
-|---|---|
-| 0 — Entry | Every session starts with root AGENTS.md and this map. |
-| 1 — Shared architecture | Open the [code map](architecture.md) for module boundaries, data and authorization changes. |
-| 2 — Task reference | Choose the matching row below. Start with the relevant section and inspect the matching code and tests. |
-| 3 — History | Open [archive](archive/README.md) or evidence only for a named decision or reproduction. |
+Start with [START_HERE](START_HERE.md). Existing documentation is retained; the new tiers route reading, not relocate or invalidate implementation contracts.
 
-| Task | Reference |
-|---|---|
-| Conversation prompts, inbox, routing or delivery | [Conversations](features/conversations/README.md) |
-| Merchant Assistant setup, operational alerts, readiness or help | [Merchant Assistant](features/merchant-assistant.md) |
-| Telegram rendering, product, cart or recovery | [Storefront](product/storefront/README.md) |
-| Shipping, fulfillment, checkout policy or merchant settings | [Sales process and store pickup](product/storefront/sales-process.md) and the relevant modules and tests |
-| Discovery link-only invitation onboarding | [Link-only invitations](operations/discovery-link-invitations.md) |
-| Founder console, MFA, store control or administrative audit | [Founder MFA](operations/founder-mfa.md), [audit read](operations/founder-audit-read.md), [release policy](operations/release-policy.md) |
-| Staging, Production, credentials or database changes | [Release and migrations](operations/release-policy.md) and [Render Staging](operations/render-staging.md) |
-| Orders, identity, inventory and payments | [Architecture](architecture.md) and the relevant modules and tests |
-| Founder merchant discovery, F02 profile or evidence | [Merchant Discovery contract](features/merchant-discovery.md) |
-| Current project milestone and acceptance status | [Project status](project-status.md) |
+| Tier | Entry | Load when |
+|---|---|---|
+| 0 | [START_HERE](START_HERE.md), [AGENTS](../AGENTS.md), [module index](context/MODULE_INDEX.md) | Every task |
+| 1 | [Decisions](context/DECISIONS.md), [dated status](project-status.md), [architecture](architecture.md) | Relevant shared constraints |
+| 2 | [Module cards](context/MODULE_INDEX.md) | One primary task module, dependencies only as needed |
+| 3 | Linked existing feature/operation contracts; source, routes, schema, tests | Targeted implementation and validation |
+| 4 | [Approved source register](context/SOURCES.md), [archive](archive/README.md), evidence | Named historical issue or requirement details |
 
-Use current code to establish behavior and approved product requirements to establish intent. Read deeper source material for decisions that affect the task. When they disagree, record the conflict for review. Update the relevant guide when its contracts change.
-
-## Current status
-
-The current milestone, verified SHA, CI and Staging/QA state, and pending field acceptance are recorded in [project-status.md](project-status.md). Treat that page as a dated status snapshot; consult the release policy and verify live environment state before any release action.
+Do not mistake historical status or acceptance reports for live state. [Release policy](operations/release-policy.md) is mandatory for release/operational tasks. [Graphify evaluation](context/GRAPHIFY.md) is optional.
