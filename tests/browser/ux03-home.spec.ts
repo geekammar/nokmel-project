@@ -860,7 +860,16 @@ for (const locale of ["ar", "en"] as const) {
     await page.setViewportSize({ width: 360, height: 800 });
     await login(page, "merchant-d@example.test", locale);
     await page.goto(base);
-    await page.locator('[data-launch="resume"] a').click();
+    const guide = page.locator('[data-merchant-v2="home"] > details[data-launch="resume"]');
+    const summary = guide.locator("summary");
+    await expect(summary).toBeVisible();
+    await expect(guide).not.toHaveAttribute("open", "");
+    await summary.press("Enter");
+    await expect(guide.locator("[aria-current=step]")).toHaveCount(1);
+    await summary.press("Space");
+    await expect(guide.locator("ol")).not.toBeVisible();
+    await summary.click();
+    await expect(page).toHaveURL(base);
     await expect(page.locator('[data-launch="paused"]')).toBeVisible();
     await expect(page.locator("[data-launch-task]")).toHaveCount(5);
     await expectNoHorizontalScroll(page, 360);
