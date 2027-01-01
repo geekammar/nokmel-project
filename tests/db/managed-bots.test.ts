@@ -1073,3 +1073,87 @@ test.each(["storefront", "merchant"] as const)("cancel an installed but unconfir
   expect(await managedBotAttempt(db, { ...req, start: false })).toBeNull();
   expect((await managedBotAttempt(db, { ...req, start: true }))?.id).not.toBe(second.attempt.id);
 });
+
+test.each(["storefront", "merchant"] as const)("Discovery %s custom username works after cancellation, regardless of event order, without token rotation", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  const actor = purpose === "storefront" ? 421001 : 421002;
+  const first = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(actor, { text: `/start ${challenge(first.managerLink)}` }) }, { updateId: 910000 });
+  const old = { id: purpose === "storefront" ? 49111 : 49112, is_bot: true, username: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername };
+  const managerUpdate = (bot: typeof old, userId = actor) => ({ managed_bot: { user: { id: userId, is_bot: false }, bot } });
+  await f.event(purpose, managerUpdate(old), { updateId: 910001 });
+  await cancelManagedBotAttempt(db, { ...req, attemptId: first.id });
+  const next = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(actor, { text: `/start ${challenge(next.managerLink)}` }) }, { updateId: 910010 });
+  const bot = { id: purpose === "storefront" ? 49113 : 49114, is_bot: true, username: `custom_${purpose}_bot` };
+  f.botNames.set(String(bot.id), bot.username);
+  const state = () => managedBotAttempt(db, { ...req, start: false });
+  await f.event(purpose, managerUpdate(old), { updateId: 910011 }); // cancelled child stays reserved
+  await f.event(purpose, managerUpdate(bot), { updateId: 910009 }); // pre-start replay
+  await f.event(purpose, managerUpdate(bot, actor + 11), { updateId: 910012 });
+  expect(await state()).toMatchObject({ id: next.id, botUsername: null, candidateUsername: null });
+  const created = { message: message(actor, { date: Math.floor(Date.now() / 1000), managed_bot_created: { bot } }) };
+  if (purpose === "storefront") {
+    await f.event(purpose, managerUpdate(bot), { updateId: 910013 });
+    expect(await state()).toMatchObject({ botUsername: null, candidateUsername: bot.username });
+    expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+    await f.event(purpose, created, { updateId: 910014 });
+  } else {
+    await f.event(purpose, created, { updateId: 910013 });
+    await f.event(purpose, managerUpdate(bot), { updateId: 910014 });
+  }
+  expect(await state()).toMatchObject({ id: next.id, botUsername: bot.username, candidateUsername: null });
+  expect(f.provider.setWebhook).not.toHaveBeenCalled();
+  await provisionManagedBot(db, { ...req, attemptId: next.id, managerProvider: f.managerProvider, provider: f.provider });
+  expect(f.managerProvider.getManagedBotToken).toHaveBeenCalledOnce();
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+  expect(f.provider.setWebhook).toHaveBeenCalledOnce();
+  const [cancelled] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, first.id));
+  expect(cancelled.revokedAt).not.toBeNull();
+  expect(cancelled.childBotId).toBe(String(old.id));
+});
+
+test.each(["storefront", "merchant"] as const)("Discovery %s can explicitly select an undated custom candidate without revoking a token", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  const actor = purpose === "storefront" ? 421003 : 421004;
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event(purpose, { message: message(actor, { text: `/start ${challenge(attempt.managerLink)}` }) }, { updateId: 920000 });
+  const bot = { id: purpose === "storefront" ? 49115 : 49116, is_bot: true, username: `chosen_${purpose}_bot` };
+  f.botNames.set(String(bot.id), bot.username);
+  await f.event(purpose, { managed_bot: { user: { id: actor, is_bot: false }, bot } }, { updateId: 920001 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ botUsername: null, candidateUsername: bot.username });
+  const input = { ...req, attemptId: attempt.id, provider: f.provider, managerProvider: f.managerProvider };
+  await expect(provisionManagedBot(db, input)).rejects.toMatchObject({ status: 409 });
+  await expect(provisionManagedBot(db, { ...input, candidateUsername: "other_bot" })).rejects.toMatchObject({ status: 409 });
+  await expect(provisionManagedBot(db, { ...input, owner: f.member, candidateUsername: bot.username })).rejects.toMatchObject({ status: 403 });
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+  await provisionManagedBot(db, { ...input, candidateUsername: bot.username });
+  expect(f.managerProvider.getManagedBotToken).toHaveBeenCalledOnce();
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+  expect(f.provider.setWebhook).toHaveBeenCalledOnce();
+  const [selected] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt.id));
+  expect(selected.childBotId).toBe(String(bot.id));
+  expect(selected.suggestedUsername).toBe(bot.username);
+});
+
+test("Distinct undated updates do not silently select either bot; dated creation breaks the ambiguity", async () => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request("storefront");
+  const actor = 421005;
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(actor, { text: `/start ${challenge(attempt.managerLink)}` }) }, { updateId: 930000 });
+  for (const [id, username] of [[49117, "first_custom_bot"], [49118, "second_custom_bot"]] as const) {
+    await f.event("storefront", { managed_bot: { user: { id: actor, is_bot: false }, bot: { id, is_bot: true, username } } }, { updateId: 930001 + id - 49117 });
+  }
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ botUsername: null, candidateUsername: null });
+  await expect(provisionManagedBot(db, { ...req, attemptId: attempt.id, candidateUsername: "first_custom_bot", provider: f.provider, managerProvider: f.managerProvider })).rejects.toMatchObject({ status: 409 });
+  await f.event("storefront", { message: message(actor, { date: Math.floor(Date.now() / 1000), managed_bot_created: { bot: { id: 49118, is_bot: true, username: "second_custom_bot" } } }) }, { updateId: 930003 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ botUsername: "second_custom_bot", candidateUsername: null });
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+});

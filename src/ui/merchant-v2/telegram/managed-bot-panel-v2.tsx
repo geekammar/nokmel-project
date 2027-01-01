@@ -299,10 +299,10 @@ export function ManagedBotPanelV2({
     setPending(true);
     setError(null);
     try {
-      if (attempt?.botUsername) {
+      if (attempt?.botUsername || attempt?.candidateUsername) {
         const { deepLink } = await postJson<{ deepLink: string | null }>(
           endpoint,
-          { action: "provision", attemptId: attempt.id },
+          { action: "provision", attemptId: attempt.id, ...(attempt.candidateUsername ? { candidateUsername: attempt.candidateUsername } : {}) },
           {
             csrf,
             uncertainHold: { id: holdId, scope: storeId, domain: "telegram" },
@@ -490,7 +490,7 @@ export function ManagedBotPanelV2({
             </button>
           </div>
         </div>
-      ) : attempt?.managerLink && !checkFailed && !attempt.expired ? (
+      ) : attempt?.managerLink && !attempt.candidateUsername && !checkFailed && !attempt.expired ? (
         <div className={styles.stateStack} data-merchant-v2={`m75-waiting-${purpose}`}>
           <ol className={styles.stepsList}>
             <li className={styles.stepItem}>
@@ -538,6 +538,12 @@ export function ManagedBotPanelV2({
         </div>
       ) : (
         <div className={styles.stateStack}>
+          {attempt?.candidateUsername && !attempt.botUsername ? (
+            <div className={styles.stateStack} data-merchant-v2="managed-creation-candidate">
+              <p className={styles.mutedText}>{locale === "ar" ? "رصدنا هذا البوت من Telegram. هل هو البوت الذي اخترته؟" : "Telegram reported this bot. Is it the bot you chose?"} <bdi>@{attempt.candidateUsername}</bdi></p>
+              <p className={styles.mutedText}>{locale === "ar" ? "إذا كان صحيحًا، أكمل الربط. لا تحتاج إلى تغيير رمز الوصول." : "If correct, continue linking. No token change is needed."}</p>
+            </div>
+          ) : null}
           {attempt?.botUsername ? (
             <div className={styles.stateStack} data-merchant-v2={`m75-ready-confirm-${purpose}`}>
               <p
@@ -594,7 +600,7 @@ export function ManagedBotPanelV2({
             </div>
           ) : (
             <div className={styles.stateStack}>
-              {!attempt?.botUsername && !showExpired ? (
+              {!attempt?.botUsername && !attempt?.candidateUsername && !showExpired ? (
                 <p className={styles.mutedText}>{v2Copy.managedFlowNote}</p>
               ) : null}
               <div className={styles.actionRow}>
@@ -606,7 +612,9 @@ export function ManagedBotPanelV2({
                   aria-describedby={!ready ? `managed-${purpose}-checking` : undefined}
                   onClick={submit}
                 >
-                  {attempt?.botUsername
+                  {attempt?.candidateUsername && !attempt.botUsername
+                    ? locale === "ar" ? "ربط هذا البوت" : "Link this bot"
+                    : attempt?.botUsername
                     ? attempt.recover
                       ? recoverLabel
                       : copy.link
