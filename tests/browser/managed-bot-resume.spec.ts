@@ -534,7 +534,7 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await expect(page.getByRole("heading", { level: 2, name: "مساعد متجرك" })).toBeVisible();
   await expect(page.getByText("مساعد متجرك", { exact: true })).toBeVisible();
   await expect(page.getByText("المساعد جاهز للتأكيد")).toBeVisible();
-  await expect(page.getByText(/@[a-z][a-z0-9_]{0,11}_[0-9a-f]{8}_agent_bot/)).toBeVisible();
+  await expect(page.getByText(/@[a-z][a-z0-9]{0,15}agentbot/i)).toBeVisible();
   const account = page.locator(".channel-state bdi", { hasText: "@owner_tg" });
   await expect(account).toBeVisible();
   await expect(page.getByText(/أكد حساب Telegram:/)).toBeVisible();
@@ -542,7 +542,7 @@ test("a created merchant bot shows the next linking step, not a connection", asy
   await expect(linkButton).toBeVisible();
   await linkButton.focus();
   await expect(linkButton).toBeFocused();
-  await expect(page.getByText("متصل — أدلة حديثة")).toHaveCount(0);
+  await expect(page.getByText("المساعد متصل للتنبيهات")).toHaveCount(0);
   await expectNoHorizontalScroll(page, 360);
 
   // A reload and a second tab restore the same created assistant and never
@@ -701,7 +701,7 @@ test("Merchant Assistant separates unknown, stale, failed and current test evide
     await expect(state).toContainText("Needs attention");
     await expect(state).toContainText("The last test outcome is unknown");
     await expect(panel.locator(".state-message-success")).toHaveCount(0);
-    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
+    await expect(panel.getByText("Assistant connected for alerts")).toHaveCount(0);
     await expect(panel.getByRole("button", { name: "Send test message" })).toBeVisible();
 
     // A successful test older than this connection is stale evidence.
@@ -725,8 +725,8 @@ test("Merchant Assistant separates unknown, stale, failed and current test evide
     await updateAssistantTest(fixture, "sent", new Date());
     await page.reload();
     await waitForHydration(page);
-    await expect(state).toContainText("Connected — current evidence");
-    await expect(state).toContainText("re-checks the full authorization chain before every send");
+    await expect(state).toContainText("Assistant connected for alerts");
+    await expect(state).toContainText("Telegram accepted the test. Customer messages have separate settings");
     await expect(panel.locator(".detail-list")).toContainText("Eligible (as of check)");
     await expect(panel.locator(".detail-list")).toContainText("Telegram accepted the test for this connection");
     await expect(panel.locator(".state-message-info")).toBeVisible();
@@ -753,8 +753,8 @@ test("AR/EN mobile and desktop distinguish optional setup and unknown test evide
     const panel = page.locator(".notification-panel");
     await expect(panel.locator(".state-message")).toContainText(optional[locale].state);
     await expect(panel.getByRole("button", { name: optional[locale].create })).toBeVisible();
-    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
-    await expect(panel.getByText("متصل — أدلة حديثة")).toHaveCount(0);
+    await expect(panel.getByText("Assistant connected for alerts")).toHaveCount(0);
+    await expect(panel.getByText("المساعد متصل للتنبيهات")).toHaveCount(0);
     await expectNoHorizontalScroll(page, 360);
     await context.close();
   }
@@ -862,7 +862,7 @@ test("an older delayed overview GET cannot overwrite a newer mutation result", a
     await behavior.held[1]();
 
     // The newest evidence wins; the delayed older payload never regresses it.
-    await expect(state).toContainText("Connected — current evidence");
+    await expect(state).toContainText("Assistant connected for alerts");
     await expect(panel.getByText("Needs attention")).toHaveCount(0);
     await expect(panel.locator(".detail-list")).toContainText("Telegram accepted the test for this connection");
     await expect(page.getByText("The test message was sent.")).toBeVisible();
@@ -881,7 +881,7 @@ test("out-of-order focus reads collapse into one follow-up read and the latest s
 
     const panel = page.locator(".notification-panel");
     const state = panel.locator(".channel-state").first().locator(".state-message");
-    await expect(state).toContainText("Connected — current evidence");
+    await expect(state).toContainText("Assistant connected for alerts");
 
     const behavior = await interceptOverviewReads(page, "hold");
 
@@ -906,9 +906,9 @@ test("out-of-order focus reads collapse into one follow-up read and the latest s
     behavior.payload = assistantOverview(fixture, "sent", new Date());
     await behavior.held[1]();
 
-    await expect(state).toContainText("Connected — current evidence");
+    await expect(state).toContainText("Assistant connected for alerts");
     await expect(state).toContainText(
-      "re-checks the full authorization chain before every send",
+      "Telegram accepted the test. Customer messages have separate settings",
     );
     await expect(panel.getByText("Needs attention")).toHaveCount(0);
     // No overlap: the burst produced exactly two sequential reads.
@@ -929,7 +929,7 @@ test("a failed resume read never claims current readiness and a later refresh re
 
     const panel = page.locator(".notification-panel");
     const state = panel.locator(".channel-state").first().locator(".state-message");
-    await expect(state).toContainText("Connected — current evidence");
+    await expect(state).toContainText("Assistant connected for alerts");
 
     const behavior = await interceptOverviewReads(page, "fail");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -937,7 +937,7 @@ test("a failed resume read never claims current readiness and a later refresh re
     // A failed read must not keep presenting old evidence as current, and
     // state-dependent actions must stay paused.
     await expect(state).toContainText("Current verification is unavailable.");
-    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
+    await expect(panel.getByText("Assistant connected for alerts")).toHaveCount(0);
     const sendTest = page.getByRole("button", { name: "Send test message" });
     await expect(sendTest).toBeDisabled();
     const retry = panel.getByRole("button", { name: "Check again", exact: true });
@@ -951,7 +951,7 @@ test("a failed resume read never claims current readiness and a later refresh re
     await retry.focus();
     await expect(retry).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(state).toContainText("Connected — current evidence");
+    await expect(state).toContainText("Assistant connected for alerts");
     await expect(panel.getByText("Current verification is unavailable.")).toHaveCount(0);
     await expect(sendTest).toBeEnabled();
     await expectNoHorizontalScroll(page, 320);
@@ -970,7 +970,7 @@ test("AR stale verification copy renders at a narrow viewport without overflow",
 
     const panel = page.locator(".notification-panel");
     const state = panel.locator(".channel-state").first().locator(".state-message");
-    await expect(state).toContainText("متصل — أدلة حديثة");
+    await expect(state).toContainText("المساعد متصل للتنبيهات");
 
     await interceptOverviewReads(page, "fail");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -1059,7 +1059,7 @@ test("server-owned readiness surfaces unverified operational recipient and reset
     await expect(state).toContainText("Needs attention");
     await expect(state).toContainText("could not verify an eligible active owner recipient");
     await expect(panel.locator(".detail-list")).toContainText("Ineligible");
-    await expect(panel.getByText("Connected — current evidence")).toHaveCount(0);
+    await expect(panel.getByText("Assistant connected for alerts")).toHaveCount(0);
 
     // Switch to Store D (unconfigured optional setup): the WP-A shell keeps
     // the store list behind the shared switcher disclosure on workspace pages.

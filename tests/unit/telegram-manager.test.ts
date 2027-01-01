@@ -1,3 +1,4 @@
+import { suggestedAssistantUsername } from "../../src/modules/channels/managed-bot-username";
 import { isManagerChildRow } from "../../src/modules/channels/manager-identities";
 import { managedBotConfig, managedBotUsername, managedBotsEnabled } from "../../src/modules/channels/managed-bot-config";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -284,4 +285,11 @@ it("normalizes legacy display forms without trusting an absent or unrelated nume
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][0]).toContain("/replaceManagedBotToken");
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ user_id: 123456 });
+});
+
+it("assistant suggestions preserve the short agentbot suffix on collisions", () => {
+  expect(suggestedAssistantUsername("أفنان للعطور")).toBe("afnanperfumesagentbot");
+  expect(suggestedAssistantUsername("أفنان", "Afnan", "7")).toBe("afnan7agentbot");
+  expect(suggestedAssistantUsername("Afnan", null, "42")).toBe("afnan42agentbot");
+  expect(suggestedAssistantUsername("a".repeat(60), null, "1234")).toHaveLength(24);
 });

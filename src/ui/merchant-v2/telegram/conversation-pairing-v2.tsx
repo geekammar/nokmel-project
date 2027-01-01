@@ -16,8 +16,9 @@ const labels = {
     title: "إعدادات إضافية للمحادثات",
     notification_bot: "مساعد متجرك",
     store_bot: "بوت المتجر (احتياطي)",
-    scope: "هذه الإعدادات لرسائل العملاء فقط. تنبيهات الطلبات والتحويلات تصل إلى مساعد متجرك.",
-    optional: "يمكنك دائمًا متابعة الرسائل والطلبات من لوحة التحكم.",
+    scope: "تظهر رسائل العملاء دائمًا في لوحة التحكم. أين تريد استقبال نسخة منها؟",
+    optional: "هذا الاختيار لا يغيّر تنبيهات الطلبات والتحويلات.",
+    dashboard: "لوحة التحكم فقط",
     consent: "أوافق على استقبال رسائل العملاء على حساب تيليجرام المرتبط بالمساعد.",
     storeBotConsent: "أوافق على استقبال رسائل العملاء في محادثتي الخاصة مع بوت المتجر عند تعذّر المساعد.",
     test: "اختبار استقبال الرسائل",
@@ -28,8 +29,8 @@ const labels = {
     code: "رمز التأكيد من البوت",
     confirm: "تأكيد الربط",
     revoke: "إيقاف استقبال الرسائل هنا",
-    enable: "استقبال رسائل العملاء في تيليجرام",
-    fallback: "استخدام بوت المتجر عند تعذّر المساعد",
+    enable: "لوحة التحكم ومساعد المتجر",
+    fallback: "لوحة التحكم والمساعد، مع بوت المتجر بديلًا عند تعذّر المساعد",
     save: "حفظ التغييرات",
     saved: "تم الحفظ.",
     failed: "تعذّر حفظ التغيير. حاول مجددًا أو اطلب رابط ربط جديد.",
@@ -53,8 +54,9 @@ const labels = {
     title: "Additional conversation settings",
     notification_bot: "Merchant Assistant",
     store_bot: "Store Bot (fallback)",
-    scope: "These settings are for customer messages only. Order and transfer alerts go to your Merchant Assistant.",
-    optional: "You can always manage messages and orders from your dashboard.",
+    scope: "Customer messages always appear in the dashboard. Where else should they go?",
+    optional: "This does not change order or transfer alerts.",
+    dashboard: "Dashboard only",
     consent: "I agree to receive customer messages on the Telegram account linked to my assistant.",
     storeBotConsent: "I agree to receive customer messages in my private Store Bot chat if my assistant is unavailable.",
     test: "Test message delivery",
@@ -65,8 +67,8 @@ const labels = {
     code: "Confirmation code from the bot",
     confirm: "Confirm pairing",
     revoke: "Stop receiving messages here",
-    enable: "Receive customer messages in Telegram",
-    fallback: "Use the Store Bot if the assistant is unavailable",
+    enable: "Dashboard and assistant",
+    fallback: "Dashboard and assistant, with the Store Bot as backup",
     save: "Save changes",
     saved: "Saved.",
     failed: "Could not save the change. Try again or request a new pairing link.",
@@ -96,8 +98,7 @@ type Result = { updated: true } | { challenge: Challenge };
  * M81 — Single-path conversation pairing & explicit consent controls.
  * - Offline blocks all pairing mutations via useMerchantOnline().
  * - Uses synchronous busyRef guard to prevent double-click races.
- * - When mounted inside TelegramWorkspaceV2, calls onPairingUpdated() instead of
- *   router.refresh() so uncommitted drafts and operation keys stay preserved.
+ * - The workspace refreshes both the overview and server-provided route status.
  */
 export function ConversationPairingV2({
   csrf,
@@ -187,7 +188,7 @@ export function ConversationPairingV2({
         <p className={`form-note ${styles.mutedText}`}>
           {copy.scope} {copy.optional}
         </p>
-        <p className={styles.mutedText}>{v2Copy.pairingFallbackScope}</p>
+
 
         <form
           className={styles.formBlock}
@@ -197,24 +198,25 @@ export function ConversationPairingV2({
           }}
           data-merchant-v2="m81-policy-form"
         >
-          <label className={`check-field ${styles.checkRow}`}>
-            <input
-              type="checkbox"
-              checked={enabled}
-              disabled={!online || pending}
-              onChange={(event) => setEnabled(event.target.checked)}
-            />
-            <span>{copy.enable}</span>
-          </label>
-          <label className={`check-field ${styles.checkRow}`}>
-            <input
-              type="checkbox"
-              checked={fallback}
-              disabled={!online || pending || !enabled}
-              onChange={(event) => setFallback(event.target.checked)}
-            />
-            <span>{copy.fallback}</span>
-          </label>
+          <div role="radiogroup" aria-label={copy.scope}>
+            {(["dashboard", "enable", "fallback"] as const).map((mode) => (
+              <label key={mode} className={`check-field ${styles.checkRow}`}>
+                <input
+                  type="radio"
+                  name="conversationDelivery"
+                  value={mode}
+                  checked={mode === (!enabled ? "dashboard" : fallback ? "fallback" : "enable")}
+                  disabled={!online || pending}
+                  onChange={() => {
+                    setEnabled(mode !== "dashboard");
+                    if (mode !== "dashboard") setFallback(mode === "fallback");
+                  }}
+                />
+                <span>{copy[mode]}</span>
+              </label>
+            ))}
+          </div>
+          {enabled ? <p className={styles.mutedText}>{v2Copy.pairingFallbackScope}</p> : null}
           {enabled !== !readiness.merchantRelayDisabled ||
           fallback !== readiness.storeBotFallbackEnabled ? (
             <div className={styles.actionRow}>
@@ -232,6 +234,9 @@ export function ConversationPairingV2({
         {(["notification_bot", "store_bot"] as const).map((route) => {
           const endpoint =
             route === "notification_bot" ? readiness.notificationBot : readiness.storeBot;
+          const unavailable = readiness.merchantRelayDisabled || !enabled ||
+            (route === "store_bot" && (!fallback || !readiness.storeBotFallbackEnabled));
+          if (unavailable && !endpoint.consented) return null;
           return (
             <PairingRouteV2
               key={route}
@@ -245,7 +250,7 @@ export function ConversationPairingV2({
               status={endpoint.status}
               consented={endpoint.consented}
               reuseAvailable={endpoint.reuseAvailable}
-              disabled={readiness.merchantRelayDisabled}
+              disabled={unavailable}
             />
           );
         })}

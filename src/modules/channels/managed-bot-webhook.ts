@@ -744,7 +744,9 @@ export async function handleManagedBotWebhook(db: Database, input: {
         : (input.purpose === "merchant" ? "Create your assistant. You can edit its name and username, then return to Nokmel to confirm." : "Create your store bot. You can edit the suggested name and username, then return to Nokmel to finish linking."),
       label: ar ? "إنشاء البوت" : "Create bot",
       requestId: Buffer.from(request.attempt.id.slice(0, 8), "hex").readInt32BE(),
-      suggestedName: input.purpose === "merchant" ? (ar ? "مساعد متجري" : "My Store Assistant") : Array.from(request.name).slice(0, 48).join(""),
+      suggestedName: input.purpose === "merchant"
+        ? `${Array.from(request.name.trim()).slice(0, 39).join("").trim()} AgentBot`
+        : Array.from(request.name).slice(0, 48).join(""),
       suggestedUsername: request.attempt.suggestedUsername,
     });
     console.info("Managed bot creation request sent.", { purpose: input.purpose, kind: event.challenge ? "challenge" : "verified-resume" });

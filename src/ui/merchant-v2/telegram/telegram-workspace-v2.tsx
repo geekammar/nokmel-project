@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { ChannelCopy } from "@/i18n/channel";
 import type { Locale } from "@/i18n/locale";
 import type { MerchantV2TelegramCopy } from "@/i18n/merchant-v2-telegram";
@@ -106,11 +107,25 @@ export function TelegramWorkspaceV2({
     setAssistantReadState(next);
   }, []);
 
+  // The route DTO (including private consent) is a server prop. Refresh it
+  // only on a binding transition or successful pairing write, never every poll.
+  const router = useRouter();
+  const bindingKey = JSON.stringify([
+    storeId, channelStatus.connection?.id, channelStatus.connection?.status,
+    channelStatus.connection?.activatedAt, assistantOverview.bot?.id,
+    assistantOverview.bot?.status, assistantOverview.bot?.generation,
+  ]);
+  const lastBinding = useRef(bindingKey);
+  useEffect(() => {
+    if (lastBinding.current === bindingKey) return;
+    lastBinding.current = bindingKey;
+    if (conversationReadiness) router.refresh();
+  }, [bindingKey, conversationReadiness, router]);
+
   const handlePairingUpdated = useCallback(() => {
-    // Trigger single-flight read-only GET /notifications inside NotificationBotPanelV2
-    // without calling router.refresh() or losing any in-page drafts/keys.
     setAssistantRefreshNonce((value) => value + 1);
-  }, []);
+    router.refresh();
+  }, [router]);
 
   const storefrontHub = deriveStoreBotHubSummary(channelStatus, storefrontManagedAttempt);
   const assistantHub = deriveAssistantHubSnapshot(assistantOverview);

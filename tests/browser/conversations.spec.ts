@@ -878,8 +878,15 @@ test("the owner can open Telegram pairing from the inbox", async ({ page }) => {
   const settings = page.locator("#conversation-pairing");
   await expectSettled(settings).toHaveAttribute("open", "");
   await expect(settings.getByText("Additional conversation settings", { exact: true })).toBeVisible();
-  await expect(settings.getByText(/customer messages only/)).toBeVisible();
-  await expect(settings.getByText(/Order and transfer alerts go to your Merchant Assistant/)).toBeVisible();
+  await expect(settings.getByText(/Customer messages always appear in the dashboard/)).toBeVisible();
+  await expect(settings.getByText(/This does not change order or transfer alerts/)).toBeVisible();
+  await expect(settings.getByRole("radio")).toHaveCount(3);
+  const backup = settings.getByRole("radio", { name: /with the Store Bot as backup/ });
+  if (!(await backup.isChecked())) {
+    await backup.check();
+    await settings.getByRole("button", { name: "Save changes" }).click();
+    await expectSettled(settings.getByText("Saved.", { exact: true })).toBeVisible();
+  }
   const assistant = settings.getByRole("group", { name: "Merchant Assistant", exact: true });
   await expect(assistant.getByRole("button", { name: "Link receiving account" })).toHaveCount(0);
   await expect(assistant.getByRole("button", { name: "Stop receiving messages here" })).toHaveCount(0);

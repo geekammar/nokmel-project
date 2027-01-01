@@ -31,7 +31,9 @@ export function buildMerchantHomeCopy(
     intakePausedBadge: ar ? "الطلبات متوقفة" : "Intake paused",
     readOnlyNotice: dashboard.home.readOnly,
     intakePausedTitle: ar ? "استقبال الطلبات متوقف" : "Order intake is paused",
-    intakePausedBody: dashboard.home.orderIntakePaused,
+    intakePausedBody: `${dashboard.home.orderIntakePaused} ${ar
+      ? "تشغيل بوت المتجر لا يفتح الطلبات تلقائيًا."
+      : "Connecting the store bot does not turn on new orders automatically."}`,
     intakePausedAllowedTitle: ar ? "ما يمكنك إدارته الآن" : "What you can manage now",
     intakePausedProducts: ar ? "تحديث المنتجات والأسعار" : "Update products and prices",
     intakePausedOrders: ar ? "متابعة الطلبات الحالية" : "Manage existing orders",

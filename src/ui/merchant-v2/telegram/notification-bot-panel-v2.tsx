@@ -931,7 +931,7 @@ export function NotificationBotPanelV2({
             />
           ) : null}
 
-          {attempt && !managedPanelVisible ? (
+          {attempt && attempt.state !== "confirmed" && !managedPanelVisible ? (
             <div className={`channel-state ${styles.stateStack}`} data-merchant-v2="m79-assistant-attempt">
               {attempt.state === "candidate_recorded" && attempt.candidate ? (
                 <>
@@ -1002,13 +1002,13 @@ export function NotificationBotPanelV2({
                 <p className={`form-error ${styles.legacyNoticeOverride}`} data-tone="error">
                   {copy.ambiguous}
                 </p>
-              ) : (
+              ) : attempt.state === "superseded" ? (
                 <p className={`form-notice ${styles.legacyNoticeOverride}`} data-tone="warning">
                   {copy.superseded}
                 </p>
-              )}
+              ) : null}
 
-              {expires && attempt.state !== "confirmed" ? (
+              {expires ? (
                 <p className={`form-note ${styles.mutedText}`}>
                   {copy.expires}: <span dir="ltr">{expires}</span>
                 </p>

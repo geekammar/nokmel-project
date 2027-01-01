@@ -3,8 +3,8 @@ import { isManagerIdentity } from "./manager-identities";
 import { isUniqueViolation } from "@/shared/postgres-errors";
 import { CANCELLED_MANAGED_PREFIX, findKnownHistoricalRecovery, historicalRecoveryEnabled, historicalRecoveryMarker, historicalRecoveryTargetSafe, isSameHistoricalOwner, parseHistoricalRecovery } from "./historical-managed-recovery";
 import { freshManagedCreationProof, parseManagedCreationCandidate, unreservedManagedCreationBot } from "./managed-creation-candidate";
-import { suggestedStoreBotUsername } from "./managed-bot-username";
-import { createHash, randomBytes } from "node:crypto";
+import { suggestedAssistantUsername, suggestedStoreBotUsername } from "./managed-bot-username";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import {
   managedBotEnrollments, channelConnections, channelLinkAttempts, managedBotAttempts, notificationBotAttempts, notificationBots, providerBotClaims, stores,
@@ -212,10 +212,9 @@ export async function managedBotAttempt(db: Database, input: ManagedRequest & { 
     // name, then retry with a short discriminator on an internal collision.
     // The atomic insert prevents races between two independent stores.
     for (let retry = 0; retry < 5; retry++) {
-      const suffix = randomBytes(10).toString("hex");
-      const stem = (store.nameEn || store.name).normalize("NFKD").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 12).replace(/_+$/, "");
-      const merchantUsername = `${/^[a-z]/.test(stem) ? stem : "nokmel"}_${suffix.slice(0, 8)}_agent_bot`;
-      const suggestedUsername = input.purpose === "merchant" ? merchantUsername : suggestedStoreBotUsername(store.name, store.nameEn, retry, suffix.slice(0, 6));
+      const suggestedUsername = input.purpose === "merchant"
+        ? suggestedAssistantUsername(store.name, store.nameEn, retry ? String(randomInt(10 ** (retry - 1), 10 ** retry)) : "")
+        : suggestedStoreBotUsername(store.name, store.nameEn, retry, randomBytes(3).toString("hex"));
       if (isManagerIdentity(null, suggestedUsername)) continue;
       const [next] = await tx.insert(managedBotAttempts).values({
         storeId: input.storeId,
