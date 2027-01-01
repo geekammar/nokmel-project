@@ -111,7 +111,9 @@ export async function LaunchGuide({ locale, storeId, principal, model, step }: P
           ))}
         </ol>
         {settings.automaticDeliveryDefault && <p>{t("راجع محتوى التسليم والدفع لكل منتج رقمي.", "Check delivery content and payment for each digital product.")}</p>}
-        <Link className={styles.preview} href={base + "/preview"}>{t("معاينة المتجر كعميل", "Preview as a buyer")}</Link>
+        {model.kind === "draft" && !model.allRequiredDone && (
+          <Link className={styles.preview} href={base + "/preview"}>{t("معاينة المتجر كعميل", "Preview as a buyer")}</Link>
+        )}
       </div>
     </details>
   );

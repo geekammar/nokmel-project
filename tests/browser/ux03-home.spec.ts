@@ -909,4 +909,6 @@ test("launch guide saves a preset and first product and resumes after reload wit
   await page.reload();
   await expect(page.locator('[data-launch-task="product"]')).toHaveAttribute("data-complete", "true");
   await expect(page.locator('[data-launch-task="telegram"]')).toContainText("Next");
+  await expect(page.locator('[data-merchant-v2="home"] details[data-launch="resume"]')).toBeVisible();
+  await expect(page.locator('[data-merchant-v2="next-step-link"]')).toBeHidden();
 });
