@@ -1,5 +1,6 @@
+import { discoveryStorefrontStart } from "./discovery-storefront-start";
 import { authenticatedControlledCodActor } from "./controlled-cod-witness";
-import { permitsStagingChildIngress } from "./staging-managed-proof";
+import { managedChildScope, permitsStagingChildIngress } from "./staging-managed-proof";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database, Transaction } from "@/db/types";
 import {
@@ -225,7 +226,12 @@ export async function handleTelegramWebhook(
     connectionId: connection.id, providerBotId: connection.providerBotId ?? "", updateId: update.updateId,
   };
   const decision = await db.transaction(async (tx) => {
-    if (kind === "browse") {
+    const ownerStart = update.message?.text && parseStartCommand(update.message.text) &&
+      (kind === "link" || connection.linkedTelegramUserId === sender.id) &&
+      managedChildScope()?.mode === "discovery" ? update.message : null;
+    if (ownerStart) {
+      await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, connection.storeId)).for("update");
+    } else if (kind === "browse") {
       // Claiming an update takes a connection FK lock. Keep store -> connection
       // -> buyer order consistent with linking and checkout before that claim.
       await tx.select({ id: stores.id }).from(stores).where(eq(stores.id, connection.storeId)).for("share");
@@ -252,7 +258,9 @@ export async function handleTelegramWebhook(
     let viewRevision: number | null = null;
     let interaction: "classic_command" | "rich_message_button" | "widget_query" | undefined;
 
-    if (kind === "link") {
+    const activated = ownerStart && await discoveryStorefrontStart(tx, connection, ownerStart, now);
+    if (activated) Object.assign(connection, activated);
+    if (kind === "link" && !activated) {
       const result = await recordLinkCandidate(tx, connection, update, now);
       notice = result.notice;
       if (result.processed) {
@@ -328,7 +336,7 @@ export async function handleTelegramWebhook(
             updateId: update.updateId,
             buyer: resolved.buyer,
             session: resolved.session,
-            text: update.message.text,
+            text: activated ? "/start" : update.message.text,
             now,
           });
           if (result.notice === "classic_recovery") interaction = "classic_command";
@@ -351,6 +359,7 @@ export async function handleTelegramWebhook(
     await tx
       .update(channelUpdates)
       .set({
+        ...(activated && kind === "link" ? { kind: "browse" as const } : {}),
         notice,
         viewRevision,
         buyerId,

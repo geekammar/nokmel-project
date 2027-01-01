@@ -22,6 +22,7 @@ export type TelegramSender = {
 };
 
 export type TelegramMessage = {
+  sentAtSeconds?: number;
   messageId: number;
   chat: TelegramChat;
   from: TelegramSender;
@@ -148,6 +149,7 @@ export function parseTelegramUpdate(rawBody: string | Buffer): TelegramUpdate {
     const replyFromId = replyFrom && String(replyFrom.id ?? "");
     message = {
       messageId: assertTelegramMessageId(rawMessage.message_id),
+      ...(typeof rawMessage.date === "number" && Number.isSafeInteger(rawMessage.date) ? { sentAtSeconds: rawMessage.date } : {}),
       chat,
       from,
       text: textOf(rawMessage.text),
