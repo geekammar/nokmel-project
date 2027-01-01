@@ -275,6 +275,30 @@ async function assertSellableSku(tx: Executor, storeId: string, skuId: string): 
   return row.priceMinor;
 }
 
+async function checkQuantityLimit(tx: Executor, actor: BuyerActor, quantity: number) {
+  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
+  if (quantity > policy.quantity.maxPerSku) {
+    throw new AppError("quantity_limit_exceeded", 409, {
+      field: "quantity",
+    });
+  }
+}
+
+async function readLockedCartItem(tx: Executor, cart: CheckoutCart, skuId: string) {
+  const [existing] = await tx
+    .select({ quantity: checkoutCartItems.quantity })
+    .from(checkoutCartItems)
+    .where(
+      and(
+        eq(checkoutCartItems.cartId, cart.id),
+        eq(checkoutCartItems.storeId, cart.storeId),
+        eq(checkoutCartItems.skuId, skuId),
+      ),
+    )
+    .limit(1);
+  return existing;
+}
+
 export async function setCartItemQuantityTx(
   tx: Executor,
   actorInput: unknown,
@@ -284,27 +308,22 @@ export async function setCartItemQuantityTx(
   const skuId = assertCartItemSku(input.skuId);
   const quantity = assertCartQuantity(input.quantity);
   const now = input.now ?? new Date();
-  const { policy } = await loadCheckoutPolicy(tx, actor.storeId);
-  if (quantity > policy.quantity.maxPerSku) {
-    throw new AppError("quantity_limit_exceeded", 409, {
-      field: "quantity",
-    });
-  }
+  await checkQuantityLimit(tx, actor, quantity);
   const cart = await ensureOpenCartTx(tx, actor, now);
+  const existing = await readLockedCartItem(tx, cart, skuId);
+  await writeLockedCartItem(tx, cart, skuId, quantity, existing, now);
+}
 
-  const currentPrice = quantity > 0 ? await assertSellableSku(tx, actor.storeId, skuId) : null;
-
-  const [existing] = await tx
-    .select({ quantity: checkoutCartItems.quantity })
-    .from(checkoutCartItems)
-    .where(
-      and(
-        eq(checkoutCartItems.cartId, cart.id),
-        eq(checkoutCartItems.storeId, actor.storeId),
-        eq(checkoutCartItems.skuId, skuId),
-      ),
-    )
-    .limit(1);
+// Both callers hold the buyer and cart locks for the rest of this transaction.
+async function writeLockedCartItem(
+  tx: Executor,
+  cart: CheckoutCart,
+  skuId: string,
+  quantity: number,
+  existing: { quantity: number } | undefined,
+  now: Date,
+): Promise<void> {
+  const currentPrice = quantity > 0 ? await assertSellableSku(tx, cart.storeId, skuId) : null;
 
   if (quantity === 0) {
     if (!existing) return;
@@ -313,7 +332,7 @@ export async function setCartItemQuantityTx(
       .where(
         and(
           eq(checkoutCartItems.cartId, cart.id),
-          eq(checkoutCartItems.storeId, actor.storeId),
+          eq(checkoutCartItems.storeId, cart.storeId),
           eq(checkoutCartItems.skuId, skuId),
         ),
       );
@@ -327,7 +346,7 @@ export async function setCartItemQuantityTx(
     }
     await tx.insert(checkoutCartItems).values({
       cartId: cart.id,
-      storeId: actor.storeId,
+      storeId: cart.storeId,
       skuId,
       quantity,
       addedUnitPriceMinor: currentPrice,
@@ -341,7 +360,7 @@ export async function setCartItemQuantityTx(
       .where(
         and(
           eq(checkoutCartItems.cartId, cart.id),
-          eq(checkoutCartItems.storeId, actor.storeId),
+          eq(checkoutCartItems.storeId, cart.storeId),
           eq(checkoutCartItems.skuId, skuId),
         ),
       );
@@ -352,7 +371,7 @@ export async function setCartItemQuantityTx(
   await tx
     .update(checkoutCarts)
     .set({ revision: cart.revision + 1, updatedAt: now })
-    .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, actor.storeId)));
+    .where(and(eq(checkoutCarts.id, cart.id), eq(checkoutCarts.storeId, cart.storeId)));
 }
 
 export async function setCartItemQuantity(
@@ -384,19 +403,10 @@ export async function addProductToCartTx(
     .limit(1);
   if (!sku) throw new AppError("cart_unavailable", 409);
   const cart = await ensureOpenCartTx(tx, actor, now);
-  const [existing] = await tx
-    .select({ quantity: checkoutCartItems.quantity })
-    .from(checkoutCartItems)
-    .where(
-      and(
-        eq(checkoutCartItems.cartId, cart.id),
-        eq(checkoutCartItems.storeId, actor.storeId),
-        eq(checkoutCartItems.skuId, sku.id),
-      ),
-    )
-    .limit(1);
+  const existing = await readLockedCartItem(tx, cart, sku.id);
   if (existing && existing.quantity > 0) return;
-  await setCartItemQuantityTx(tx, actor, { skuId: sku.id, quantity: 1, now });
+  await checkQuantityLimit(tx, actor, 1);
+  await writeLockedCartItem(tx, cart, sku.id, 1, existing, now);
 }
 
 export async function addProductToCart(

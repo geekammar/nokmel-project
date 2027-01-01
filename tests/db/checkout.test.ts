@@ -742,3 +742,33 @@ test("canonical name travels from cart to exact quote and immutable order withou
   expect((await getBuyerOrder(db, actor, order.id))?.lines).toEqual(order.lines);
   expect(await getBuyerOrder(db, buyer(setup.storeId), order.id)).toBeNull();
 });
+
+test("racing adds create one line and a repeated add preserves an edited quantity", async () => {
+  const setup = await setupStore({ onHand: 5 });
+  const actor = buyer(setup.storeId);
+  const input = { productId: setup.product.id };
+  const second = openDatabase(disposable.url);
+  try {
+    const results = await Promise.allSettled([
+      addProductToCart(db, actor, input),
+      addProductToCart(second.db, actor, input),
+    ]);
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+    const first = await getBuyerCart(db, actor);
+    expect(first.items.map((item) => item.quantity)).toEqual([1]);
+    expect(first.cart?.revision).toBe(1);
+    await setCartItemQuantity(db, actor, { skuId: setup.product.skuId, quantity: 3 });
+    const edited = await getBuyerCart(db, actor);
+    expect(edited.items.map((item) => item.quantity)).toEqual([3]);
+    await addProductToCart(second.db, actor, input);
+    expect(await getBuyerCart(db, actor)).toEqual(edited);
+    await setCartItemQuantity(db, actor, { skuId: setup.product.skuId, quantity: 0 });
+    expect((await getBuyerCart(db, actor)).items).toEqual([]);
+    await addProductToCart(second.db, actor, input);
+    expect((await getBuyerCart(db, actor)).items.map((item) => item.quantity)).toEqual([1]);
+  } finally {
+    await second.close();
+  }
+});
