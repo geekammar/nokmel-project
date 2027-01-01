@@ -1,5 +1,7 @@
 "use client";
 
+import { androidCreationHref } from "@/ui/telegram-bot-link";
+
 import Link from "next/link";
 import { useId, useState, type FormEvent } from "react";
 import type { DirectCreationCopy } from "@/i18n/direct-creation";
@@ -40,6 +42,11 @@ export function DirectCreationForm({
     event.preventDefault();
     setTouched(true);
     if (!valid || !link) return;
+    const android = androidCreationHref(link);
+    if (android) {
+      window.location.assign(android);
+      return;
+    }
     // The new window is intentionally blank of an opener. window.open is used
     // (rather than a hidden anchor) so the experiment can count one real tap
     // and offer a visible fallback when the client blocks the new window.

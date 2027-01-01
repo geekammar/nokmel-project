@@ -49,3 +49,17 @@ export function managedCreationHref(raw: string, username: string): string | nul
   const query = new URLSearchParams({ manager, username });
   return "intent://newbot?" + query + destination.slice(destination.indexOf("#Intent;"));
 }
+
+/** Direct creation forms supply an already validated t.me/newbot URL. */
+export function androidCreationHref(raw: string): string | null {
+  const url = URL.parse(raw);
+  if (!url || url.origin !== "https://t.me" || url.username || url.password || url.hash) return null;
+  const match = /^\/newbot\/([a-z][a-z0-9_]{4,31})\/([a-z][a-z0-9_]{1,28}bot)$/i.exec(url.pathname);
+  if (!match || [...url.searchParams].some(([key]) => key !== "name") || url.searchParams.getAll("name").length > 1) return null;
+  const intent = telegramBotHref("https://t.me/" + match[1]);
+  if (!intent?.startsWith("intent:")) return null;
+  const query = new URLSearchParams({ manager: match[1], username: match[2] });
+  const name = url.searchParams.get("name");
+  if (name) query.set("name", name);
+  return "intent://newbot?" + query + intent.slice(intent.indexOf("#Intent;"));
+}

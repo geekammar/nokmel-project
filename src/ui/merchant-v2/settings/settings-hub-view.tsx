@@ -1,3 +1,4 @@
+import { TelegramLink } from "@/ui/telegram-link";
 import type { CatalogCopy } from "@/i18n/catalog";
 import type { ChannelCopy } from "@/i18n/channel";
 import type { DashboardCopy } from "@/i18n/dashboard";
@@ -108,7 +109,7 @@ export function SettingsHubView({
             {copy.previewStore}
           </MerchantLinkButton>
           {buyerLink ? (
-            <a
+            <TelegramLink
               className="button"
               href={buyerLink}
               style={{
@@ -127,7 +128,7 @@ export function SettingsHubView({
               data-merchant-v2="settings-open-store"
             >
               {copy.openStore}
-            </a>
+            </TelegramLink>
           ) : null}
         </div>
 

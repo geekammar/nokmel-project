@@ -1,10 +1,10 @@
 "use client";
 
+import { TelegramLink } from "@/ui/telegram-link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { RouteReadinessDto, EndpointStatus } from "./conversation-types";
 import { postJson } from "./api";
-import { openTelegramBot } from "./telegram-bot-link";
 
 const labels = {
   ar: {
@@ -159,8 +159,7 @@ function PairingRoute({ active, status, consented, copy, disabled, pending, reus
             if (result && "updated" in result) clear();
           }}>
             <p className="form-note">{copy.pairHint}</p>
-            <a className="button button-secondary" href={challenge.url} rel="noreferrer"
-              onClick={(event) => { if (openTelegramBot(challenge.url)) event.preventDefault(); }}>{copy.open}</a>
+            <TelegramLink className="button button-secondary" href={challenge.url} rel="noreferrer">{copy.open}</TelegramLink>
             <div className="field">
               <label htmlFor={`conversation-code-${route}`}>{copy.code}</label>
               <input id={`conversation-code-${route}`} dir="ltr" required maxLength={22} autoComplete="off"

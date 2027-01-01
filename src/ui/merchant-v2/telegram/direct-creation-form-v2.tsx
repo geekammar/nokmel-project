@@ -1,5 +1,7 @@
 "use client";
 
+import { androidCreationHref } from "@/ui/telegram-bot-link";
+
 import Link from "next/link";
 import { useId, useState, type FormEvent } from "react";
 import type { DirectCreationCopy } from "@/i18n/direct-creation";
@@ -49,6 +51,11 @@ export function DirectCreationFormV2({
     event.preventDefault();
     setTouched(true);
     if (!valid || !link) return;
+    const android = androidCreationHref(link);
+    if (android) {
+      window.location.assign(android);
+      return;
+    }
     const opened = window.open("about:blank", "_blank");
     if (opened) {
       opened.opener = null;

@@ -1,5 +1,6 @@
 "use client";
 
+import { TelegramLink } from "@/ui/telegram-link";
 import { ManagedBotPanel } from "./managed-bot-panel";
 import { openTelegramBot } from "./telegram-bot-link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -694,14 +695,13 @@ export function NotificationBotPanel({
                       </button>
                     )
                   ) : attempt.deepLink ? (
-                    <a
+                    <TelegramLink
                       className="button"
                       href={attempt.deepLink}
                       rel="noreferrer"
-                      onClick={(event) => { event.preventDefault(); if (attempt.deepLink) openTelegramBot(attempt.deepLink); }}
                     >
                       {copy.openTelegram}
-                    </a>
+                    </TelegramLink>
                   ) : null}
                 </>
               ) : attempt.state === "expired" ? (
@@ -722,10 +722,9 @@ export function NotificationBotPanel({
           {active ? (
             <div className="top-actions notification-actions">
               {!actionsBlocked && bot.botUsername && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(bot.botUsername) ? (
-                <a className="button" href={`https://t.me/${bot.botUsername}`} rel="noreferrer"
-                  onClick={(event) => { if (openTelegramBot(event.currentTarget.href)) event.preventDefault(); }}>
+                <TelegramLink className="button" href={`https://t.me/${bot.botUsername}`} rel="noreferrer">
                   {locale === "ar" ? "فتح مساعدي في تيليجرام" : "Open my assistant in Telegram"}
-                </a>
+                </TelegramLink>
               ) : null}
               {bot.botUsername ? <button
                 className="button button-secondary"
