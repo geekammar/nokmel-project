@@ -507,11 +507,11 @@ for (const purpose of ["storefront", "merchant"] as const) {
     await expect(fallback).toBeVisible();
     expect(starts).toBe(1);
     const change = panel.getByRole("button", { name: "Use another Telegram account" });
-    page.once("dialog", dialog => dialog.dismiss());
     await change.click();
+    await panel.getByRole("button", { name: "Keep current account" }).click();
     expect(switched).toBe(false);
-    page.once("dialog", dialog => dialog.accept());
     await change.click();
+    await panel.getByRole("button", { name: "Confirm account switch" }).click();
     await expect(fallback).toHaveCount(0);
     await expect(change).toHaveCount(0);
     await expect(panel.locator(`a[href^="intent://resolve?domain=${username}&start=${fresh}"]`)).toBeVisible();

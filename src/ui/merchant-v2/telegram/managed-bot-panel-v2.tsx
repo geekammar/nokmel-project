@@ -99,6 +99,7 @@ export function ManagedBotPanelV2({
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [switchId, setSwitchId] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [recoveryUsername, setRecoveryUsername] = useState("");
@@ -547,14 +548,30 @@ export function ManagedBotPanelV2({
             </button>
           </div>
           {attempt.canSwitch && !attempt.switching && !attempt.telegramUserId && !expired ? (
-            <button type="button" className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-              disabled={!online || pending || !ready} onClick={() => {
-                if (window.confirm(locale === "ar"
-                  ? "تغيير حساب Telegram للمتجر؟ بعد الضغط على بدء من الحساب الجديد سيُعتمد للربط. لن تنتقل البوتات القديمة. لا تشارك الرابط الجديد."
-                  : "Switch the store’s Telegram account? Starting from the new account will authorize it. Existing bots will not transfer. Keep the new link private.")) void changeAttempt(true);
-              }}>
-              {locale === "ar" ? "استخدام حساب Telegram آخر" : "Use another Telegram account"}
-            </button>
+            <div className={styles.managedActions}>
+              {switchId === attempt.id ? (
+                <>
+                  <p className={`form-note ${styles.bodyText}`} role="status">
+                    {locale === "ar"
+                      ? "تغيير حساب Telegram للمتجر؟ بعد الضغط على بدء من الحساب الجديد سيُعتمد للربط. لن تنتقل البوتات القديمة. لا تشارك الرابط الجديد."
+                      : "Switch the store’s Telegram account? Starting from the new account will authorize it. Existing bots will not transfer. Keep the new link private."}
+                  </p>
+                  <button type="button" className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
+                    disabled={!online || pending || !ready} onClick={() => { setSwitchId(null); void changeAttempt(true); }}>
+                    {locale === "ar" ? "تأكيد تغيير الحساب" : "Confirm account switch"}
+                  </button>
+                  <button type="button" className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                    disabled={pending} onClick={() => setSwitchId(null)}>
+                    {locale === "ar" ? "الاحتفاظ بالحساب الحالي" : "Keep current account"}
+                  </button>
+                </>
+              ) : (
+                <button type="button" className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                  disabled={!online || pending || !ready} onClick={() => setSwitchId(attempt.id)}>
+                  {locale === "ar" ? "استخدام حساب Telegram آخر" : "Use another Telegram account"}
+                </button>
+              )}
+            </div>
           ) : null}
           {managerHref && !expired ? (
             <ManagerHelp key={attempt.id + String(!!attempt.switching)} link={attempt.managerLink} locale={locale}
