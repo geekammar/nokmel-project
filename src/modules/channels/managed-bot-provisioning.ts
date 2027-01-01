@@ -69,6 +69,12 @@ function ownerView(attempt: ManagedBotAttempt, username: string, known: ManagedB
     recoveryPending: supportsExistingRecovery(attempt.purpose) && Boolean(attempt.telegramUserId && !attempt.childBotId && !attempt.challengeCiphertext),
     recoveryUsername: historical?.username ?? attempt.suggestedUsername,
     ...knownRecoveryView(attempt, known),
+    // Only a delivered creation request may expose the direct newbot shortcut.
+    // It carries no proof and cannot authorize provisioning on its own.
+    ...(!known && attempt.challengeCiphertext && !attempt.childBotId && attempt.telegramUserId &&
+      !attempt.revokedAt && !attempt.provisionedAt && /^sent:\d+$/.test(attempt.managerStartUpdateId ?? "") &&
+      (isDiscoveryProductionEnabled() || stagingManagedEnrollment()?.mode === "discovery")
+      ? { creationUsername: attempt.suggestedUsername } : {}),
     managerLink: !known && attempt.challengeCiphertext
       ? `https://t.me/${username}?start=${decryptChannelSecret(attempt.challengeCiphertext)}`
       : null,

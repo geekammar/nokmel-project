@@ -37,3 +37,15 @@ export function openTelegramBot(raw: string): boolean {
 export function openNewManagedBotAttempt(raw: string | null): boolean {
   return !!raw && typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent) && openTelegramBot(raw);
 }
+
+/** Use only after manager proof. Never include the challenge in the creation URL. */
+export function managedCreationHref(raw: string, username: string): string | null {
+  if (!/^[a-z][a-z0-9_]{1,28}bot$/i.test(username)) return null;
+  const destination = telegramBotHref(raw);
+  const link = URL.parse(raw);
+  if (!destination || !link || !/^[A-Za-z0-9_-]{43}$/.test(link.searchParams.get("start") ?? "")) return null;
+  const manager = link.pathname.slice(1);
+  if (!destination.startsWith("intent:")) return "https://t.me/newbot/" + manager + "/" + username;
+  const query = new URLSearchParams({ manager, username });
+  return "intent://newbot?" + query + destination.slice(destination.indexOf("#Intent;"));
+}

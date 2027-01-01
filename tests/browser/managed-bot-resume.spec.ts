@@ -455,11 +455,12 @@ for (const purpose of ["storefront", "merchant"] as const) {
       telegramUserId: null, telegramUsername: null, botUsername: null,
     };
     let starts = 0;
+    let proved = false;
     await page.route(`**/api/stores/*/managed-bots/${purpose}`, async route => {
       if (route.request().method() !== "POST") return route.continue();
       const { action } = route.request().postDataJSON();
       if (action === "start") starts += 1;
-      await route.fulfill({ json: { attempt: starts > 0 ? attempt : null } });
+      await route.fulfill({ json: { attempt: starts > 0 ? { ...attempt, ...(proved ? { creationUsername: "suggested_bot", telegramUserId: "42" } : {}) } : null } });
     });
     await login(page, "owner-d@example.test", "en");
     await openStore(page, "Store D", "en");
@@ -478,9 +479,10 @@ for (const purpose of ["storefront", "merchant"] as const) {
     const help = panel.getByText("Can’t open creation?", { exact: true });
     await help.click();
     await expect(panel.getByText("@" + username, { exact: true })).toBeVisible();
-    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
-      configurable: true, value: { writeText: async () => { throw new Error("denied"); } },
-    }));
+    await stubClipboard(page, "copied");
+    await panel.getByRole("button", { name: "Copy linking command" }).click();
+    expect(await copiedStoreLinks(page)).toEqual(["/start " + challenge]);
+    await stubClipboard(page, "blocked");
     await panel.getByRole("button", { name: "Copy linking command" }).click();
     await expect(panel.getByRole("textbox")).toHaveValue("/start " + challenge);
     await expectNoHorizontalScroll(page, 360);
@@ -496,6 +498,12 @@ for (const purpose of ["storefront", "merchant"] as const) {
     await waitForHydration(page);
     await expect(fallback).toHaveCount(1);
     await expect(fallback).toBeVisible();
+    expect(starts).toBe(1);
+    proved = true;
+    await check.click();
+    const direct = panel.getByRole("link", { name: "Open bot creation" });
+    await expect(direct).toHaveAttribute("href", new RegExp("^intent://newbot\\?manager=" + username + "&username=suggested_bot#Intent;scheme=tg;package=org\\.telegram\\.messenger;"));
+    expect(await direct.getAttribute("href")).not.toContain(challenge);
     expect(starts).toBe(1);
   });
 }

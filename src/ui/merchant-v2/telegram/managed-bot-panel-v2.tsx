@@ -17,7 +17,7 @@ import {
 } from "@/ui/api";
 import { errorMessage } from "@/ui/error-message";
 import { useMerchantOnline } from "@/ui/merchant-online";
-import { openNewManagedBotAttempt, openTelegramBot, telegramBotHref } from "@/ui/telegram-bot-link";
+import { managedCreationHref, openNewManagedBotAttempt, openTelegramBot, telegramBotHref } from "@/ui/telegram-bot-link";
 import { MerchantIcon, MerchantNotice } from "../index";
 import type { ManagedBotAttemptDto } from "./types";
 import styles from "./telegram.module.css";
@@ -426,6 +426,8 @@ export function ManagedBotPanelV2({
   }
 
   const managerHref = attempt?.managerLink ? telegramBotHref(attempt.managerLink) : null;
+  const creationHref = attempt?.managerLink && attempt.creationUsername && !expired && online && !pending
+    ? managedCreationHref(attempt.managerLink, attempt.creationUsername) : null;
   const serverExpired = attempt?.expired === true;
   const showExpired = serverExpired || (expired && !attempt);
   const knownRecovery = !attempt?.botUsername && attempt?.knownRecoveryUsername;
@@ -507,10 +509,16 @@ export function ManagedBotPanelV2({
             </li>
           </ol>
           <p className={`form-note ${styles.bodyText}`} role="status">
-            {copy.waiting}
+            {creationHref
+              ? (locale === "ar" ? "تم التحقق من حسابك. إذا أنشأت البوت بالفعل، أعد التحقق هنا قبل إنشاء بوت آخر." : "Account verified. If you already created a bot, check again before creating another.")
+              : copy.waiting}
           </p>
           <div className={styles.managedActions}>
-            {managerHref ? (
+            {creationHref ? (
+              <a className={`button ${styles.actionBtn} ${styles.actionPrimary}`} href={creationHref} rel="noreferrer">
+                {locale === "ar" ? "فتح شاشة إنشاء البوت" : "Open bot creation"}
+              </a>
+            ) : managerHref ? (
               <a
                 className={`button ${styles.actionBtn} ${styles.actionPrimary}`}
                 href={managerHref}

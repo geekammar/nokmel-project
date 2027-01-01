@@ -1097,6 +1097,10 @@ test.each(["storefront", "merchant"] as const)("Discovery %s custom username wor
   await cancelManagedBotAttempt(db, { ...req, attemptId: first.id });
   const next = (await managedBotAttempt(db, { ...req, start: true }))!;
   await f.event(purpose, { message: message(actor, { text: `/start ${challenge(next.managerLink)}` }) }, { updateId: 910010 });
+  expect(next).not.toHaveProperty("creationUsername");
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({
+    creationUsername: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername,
+  });
   const bot = { id: purpose === "storefront" ? 49113 : 49114, is_bot: true, username: `custom_${purpose}_bot` };
   f.botNames.set(String(bot.id), bot.username);
   const state = () => managedBotAttempt(db, { ...req, start: false });
