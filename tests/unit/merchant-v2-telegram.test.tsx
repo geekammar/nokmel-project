@@ -526,6 +526,7 @@ describe("M74–M78 — StoreBotPanelV2 & Gate Parity", () => {
 describe("M79 / M80 / M81 / M82 — NotificationBotPanelV2 & ConversationPairingV2", () => {
   test("never renders state-message-success for ready assistant and keeps single-path M81", () => {
     const overview = makeAssistantOverview({
+      attempt: { id: "completed", state: "confirmed", expiresAt: "2026-12-29T09:10:00.000Z", candidate: null, deepLink: null },
       bot: {
         id: "bot-1",
         status: "active",
@@ -579,6 +580,7 @@ describe("M79 / M80 / M81 / M82 — NotificationBotPanelV2 & ConversationPairing
         disconnectAllowed={true}
       />,
     );
+    expect(html).not.toContain(notificationsCopy.en.superseded);
     expect(html).toContain("state-message-info");
     expect(html).not.toContain("state-message-success");
     expect(html).not.toContain('data-merchant-v2="m80-rotate-trigger"');
@@ -733,7 +735,8 @@ describe("M79 / M80 / M81 / M82 — NotificationBotPanelV2 & ConversationPairing
     );
     expect(html).toContain('id="conversation-pairing"');
     expect(html).toContain('aria-label="Merchant Assistant"');
-    expect(html).toContain('aria-label="Store Bot (fallback)"');
+    expect(html).not.toContain('aria-label="Store Bot (fallback)"');
+    expect(html.match(/type="radio"/g)).toHaveLength(3);
     expect(html).toContain(merchantV2TelegramCopy.en.pairingFallbackScope);
   });
 });

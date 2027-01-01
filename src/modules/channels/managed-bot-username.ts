@@ -42,3 +42,10 @@ export function suggestedStoreBotUsername(name: string, nameEn?: string | null, 
   const prefix = stem.slice(0, 32 - suffix.length - tail.length);
   return prefix + tail + suffix;
 }
+
+/** Keep the Telegram bot suffix intact as local conflicts add digits. */
+export function suggestedAssistantUsername(name: string, nameEn?: string | null, digits = ""): string {
+  const stem = (nameEn ? latinStem(nameEn) : "") || latinStem(name) || "nokmel";
+  const tail = digits.replace(/\D/g, "").slice(0, 4);
+  return stem.slice(0, 16 - tail.length) + tail + "agentbot";
+}
