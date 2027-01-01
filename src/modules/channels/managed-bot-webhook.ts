@@ -589,6 +589,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
     return;
   }
 
+  // Fixed categories only. Do not log the command, challenge, sender or store.
+  const guide = (reason: string) => ({ reason });
   const pendingMarker = `pending:${event.updateId}:${now.getTime() + START_IN_FLIGHT_LEASE_MS}`;
   const request = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${manager.botId + ":" + event.userId}, 0))`);
@@ -598,7 +600,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
     // Never use the fallback for an invalid, expired or cancelled challenge.
     let fallbackOwner: { storeId: string; ownerId: string } | undefined;
     if (!event.challenge) {
-      if (!event.bare || !event.date || event.date > now) return "guide" as const;
+      if (!event.bare || !event.date || event.date > now) return guide("invalid_or_undated");
       const enrolled = await tx.select({
         storeId: managedBotEnrollments.storeId,
         ownerId: managedBotEnrollments.ownerId,
@@ -606,7 +608,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         eq(managedBotEnrollments.status, "active"),
         eq(managedBotEnrollments.telegramUserId, event.userId),
       )).limit(2);
-      if (enrolled.length !== 1) return "guide" as const;
+      if (enrolled.length !== 1) return guide("enrollment_not_unique");
       fallbackOwner = enrolled[0];
     }
     const proofScope = event.challenge
@@ -627,8 +629,19 @@ export async function handleManagedBotWebhook(db: Database, input: {
       isNull(managedBotAttempts.childBotId),
     )).limit(2);
     const candidate = candidates[0];
-    if (candidates.length !== 1 || !candidate ||
-        !(await preProofManagedOwnerEligible(tx, candidate.storeId, candidate.ownerId))) return "guide" as const;
+    if (candidates.length !== 1 || !candidate) {
+      if (!event.challenge || candidates.length) return guide("attempt_not_unique");
+      const [priorAttempt] = await tx.select({
+        revoked: managedBotAttempts.revokedAt, expires: managedBotAttempts.expiresAt,
+      }).from(managedBotAttempts).where(and(
+        eq(managedBotAttempts.managerBotId, manager.botId),
+        eq(managedBotAttempts.purpose, input.purpose),
+        eq(managedBotAttempts.challengeHash, hashChannelSecret(event.challenge)),
+      )).limit(1);
+      return guide(!priorAttempt ? "challenge_unknown" : priorAttempt.revoked ? "challenge_cancelled"
+        : priorAttempt.expires <= now ? "challenge_expired" : "challenge_consumed");
+    }
+    if (!(await preProofManagedOwnerEligible(tx, candidate.storeId, candidate.ownerId))) return guide("owner_ineligible");
 
     const [attempt] = await tx.select({
       attempt: managedBotAttempts,
@@ -645,12 +658,12 @@ export async function handleManagedBotWebhook(db: Database, input: {
         isNull(managedBotAttempts.childBotId),
       )).for("update", { of: managedBotAttempts }).limit(1);
     if (!attempt ||
-        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return "guide" as const;
+        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return guide("attempt_changed_or_actor_mismatch");
     // Telegram message dates have second precision. Do not let an old bare
     // Start from before this attempt select its replacement after cancellation.
-    if (!event.challenge && (!event.date || event.date < attempt.attempt.createdAt)) return "guide" as const;
+    if (!event.challenge && (!event.date || event.date < attempt.attempt.createdAt)) return guide("stale_or_same_second");
 
-    if (parseManagedCreationCandidate(attempt.attempt.managerStartUpdateId)) return "guide" as const;
+    if (parseManagedCreationCandidate(attempt.attempt.managerStartUpdateId)) return guide("candidate_waiting");
     const prior = parseManagerStartMarker(attempt.attempt.managerStartUpdateId);
     if (prior.kind === "pending" && prior.leaseUntilMs > now.getTime()) return null;
     if ((prior.kind === "sent" || prior.kind === "ambiguous" || prior.kind === "legacy") &&
@@ -667,7 +680,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       eq(managedBotEnrollments.status, "active"),
     )).for("update").limit(1);
     if (!enrollment || (enrollment.telegramUserId && enrollment.telegramUserId !== event.userId) ||
-        (!event.challenge && enrollment.telegramUserId !== event.userId)) return "guide" as const;
+        (!event.challenge && enrollment.telegramUserId !== event.userId)) return guide("enrollment_or_actor_mismatch");
     if (!enrollment.telegramUserId) await tx.update(managedBotEnrollments).set({ telegramUserId: event.userId })
       .where(and(eq(managedBotEnrollments.storeId, candidate.storeId), eq(managedBotEnrollments.ownerId, candidate.ownerId), isNull(managedBotEnrollments.telegramUserId)));
     await tx.update(managedBotAttempts).set({
@@ -679,19 +692,23 @@ export async function handleManagedBotWebhook(db: Database, input: {
     }).where(eq(managedBotAttempts.id, attempt.attempt.id));
     return { ...attempt, priorRawMarker };
   });
-  if (request === "guide") {
+  if (request && "reason" in request) {
     // A private, authenticated manager update requested Start but did not
     // uniquely identify a valid attempt. No store identity or token is shared.
     console.info("Managed bot start needs dashboard continuation.", {
-      purpose: input.purpose, kind: event.challenge ? "challenge" : event.bare ? "bare" : "malformed",
+      purpose: input.purpose, reason: request.reason, kind: event.challenge ? "challenge" : event.bare ? "bare" : "malformed",
     });
     const ar = event.locale === "ar";
     try {
       await (input.managerNotice ?? input.provider).sendMessage({
         token: manager.token, chatId: event.userId,
-        text: ar
-          ? "افتح نكمل، ثم من إعدادات Telegram اضغط متابعة في Telegram للمحاولة الحالية وأعد الضغط على بدء."
-          : "Open Nokmel, go to Telegram settings, choose Continue in Telegram for the current attempt, then tap Start again.",
+        text: event.challenge
+          ? (ar
+            ? "إن سبق لك الربط، استخدم حساب Telegram نفسه واضغط /resume هنا. للربط أول مرة أو إذا تعذّر الاستئناف، اختر «تعذّر فتح الإنشاء؟» في نكمل وانسخ أمر الربط إلى هذه المحادثة فقط."
+            : "If you linked before, use the same Telegram account and tap /resume here. For first setup or if resume fails, choose “Can’t open creation?” in Nokmel and copy the linking command into this chat only.")
+          : (ar
+            ? "افتح إعدادات Telegram في نكمل واختر «تعذّر فتح الإنشاء؟». انسخ أمر الربط الحالي وأرسله هنا فقط من حسابك الأصلي. إذا انتهت المحاولة اختر إعادة المحاولة."
+            : "In Nokmel’s Telegram settings, choose “Can’t open creation?”. Copy the current linking command and send it here only from your original account. If expired, choose Try again."),
         keyboard: [[{ text: ar ? "العودة إلى نكمل" : "Back to Nokmel", url: assertAppOrigin(process.env.APP_ORIGIN) }]],
       });
     } catch (error) {

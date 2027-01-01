@@ -448,7 +448,7 @@ for (const purpose of ["storefront", "merchant"] as const) {
       Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Linux; Android 15)" });
     });
     const username = purpose === "storefront" ? "fixturestore_bot" : "fixturemerchant_bot";
-    const challenge = "android_fixture_123";
+    const challenge = "Az_-".repeat(10) + "9Xy";
     const attempt = {
       id: randomUUID(), expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
       managerLink: `https://t.me/${username}?start=${challenge}`,
@@ -474,12 +474,17 @@ for (const purpose of ["storefront", "merchant"] as const) {
     await expect(fallback).toBeVisible();
     await expect(check).toBeVisible();
     await expect(fallback).toHaveAttribute("href", /#Intent;scheme=tg;package=org\.telegram\.messenger;S\.browser_fallback_url=/);
-    const official = panel.locator(`a[href="${attempt.managerLink}"]`);
-    await expect(official).toBeHidden();
-    await panel.getByText("No reply to Start?", { exact: true }).click();
-    await expect(official).toBeVisible();
-    await expect(official).toHaveAttribute("href", attempt.managerLink);
-    await panel.getByText("No reply to Start?", { exact: true }).click();
+    await expect(panel.locator('a[href^="https://t.me/"]')).toHaveCount(0);
+    const help = panel.getByText("Can’t open creation?", { exact: true });
+    await help.click();
+    await expect(panel.getByText("@" + username, { exact: true })).toBeVisible();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: { writeText: async () => { throw new Error("denied"); } },
+    }));
+    await panel.getByRole("button", { name: "Copy linking command" }).click();
+    await expect(panel.getByRole("textbox")).toHaveValue("/start " + challenge);
+    await expectNoHorizontalScroll(page, 360);
+    await help.click();
     const primary = (await fallback.boundingBox())!;
     const secondary = (await check.boundingBox())!;
     expect(Math.abs(primary.width - secondary.width)).toBeLessThanOrEqual(1);

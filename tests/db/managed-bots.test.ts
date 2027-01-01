@@ -1239,3 +1239,33 @@ test("plain Start never guesses across two active enrollments or revives an expi
   expect(a.managerProvider.requestManagedBot).not.toHaveBeenCalled();
   expect(a.provider.sendMessage).toHaveBeenCalledTimes(3);
 });
+
+test.each(["storefront", "merchant"] as const)("explicit /resume recovers %s after stale links without rebinding", async purpose => {
+  const f = await fixture();
+  const req = f.request(purpose);
+  const actor = purpose === "storefront" ? 8800101 : 8800102;
+  const t = Math.floor(Date.now() / 1000);
+  const at = (ms: number) => new Date(t * 1000 + ms);
+  const send = (id: number, text: string, second: number, updateId: number) =>
+    f.event(purpose, { message: message(id, { text, date: t + second }) }, { now: at(second * 1000 + 900), updateId });
+  const first = (await managedBotAttempt(db, { ...req, start: true, now: at(350) }))!;
+  await send(actor, "/resume", 0, 950001);
+  expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  const stale = "/start " + challenge(first.managerLink);
+  await send(actor, stale, 0, 950002);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  await cancelManagedBotAttempt(db, { ...req, attemptId: first.id, now: at(1100) });
+  const next = (await managedBotAttempt(db, { ...req, start: true, now: at(1350) }))!;
+  await send(actor, stale, 2, 950003);
+  await send(actor + 100, "/resume", 2, 950004);
+  await send(actor, "/resume ignored", 2, 950005);
+  await send(actor + 100, "/start " + challenge(next.managerLink), 2, 950006);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  await send(actor, "/resume", 3, 950007);
+  await send(actor, "/resume", 3, 950007);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(2);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenLastCalledWith(expect.objectContaining({
+    chatId: String(actor), requestId: Buffer.from(next.id.slice(0, 8), "hex").readInt32BE(),
+  }));
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+});

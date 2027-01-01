@@ -535,21 +535,9 @@ export function ManagedBotPanelV2({
               <span>{copy.retryCheck}</span>
             </button>
           </div>
-          {managerHref?.startsWith("intent:") ? (
-            <details className={styles.disclosure}>
-              <summary className={styles.disclosureSummary}>
-                {locale === "ar" ? "لم يرد البوت على بدء؟" : "No reply to Start?"}
-              </summary>
-              <div className={styles.disclosureBody}>
-                <p className={styles.mutedText}>
-                  {locale === "ar" ? "جرّب الرابط الرسمي للمحاولة نفسها واختر تطبيق Telegram." : "Try the official link for the same attempt and choose the Telegram app."}
-                </p>
-                <a className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
-                  href={attempt.managerLink} rel="noreferrer" target="_blank">
-                  {locale === "ar" ? "فتح رابط Telegram الرسمي" : "Open official Telegram link"}
-                </a>
-              </div>
-            </details>
+          {managerHref && !expired ? (
+            <ManagerHelp key={attempt.id} link={attempt.managerLink} locale={locale}
+              disabled={!online || pending} expiresAt={attempt.expiresAt} />
           ) : null}
         </div>
       ) : (
@@ -730,3 +718,49 @@ export function ManagedBotPanelV2({
   );
 }
 
+
+function ManagerHelp({ link, locale, disabled, expiresAt }: {
+  link: string; locale: Locale; disabled: boolean; expiresAt: string;
+}) {
+  const [result, setResult] = useState<"idle" | "copied" | "manual">("idle");
+  // The caller validated the complete URL with telegramBotHref. Only the
+  // current private manager command can be copied, never the Android intent.
+  const url = URL.parse(link);
+  const challenge = url?.searchParams.get("start");
+  if (!url || !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) return null;
+  const command = "/start " + challenge;
+  const ar = locale === "ar";
+  const label = ar ? "نسخ أمر الربط" : "Copy linking command";
+  async function copy() {
+    if (disabled || !(Date.parse(expiresAt) > Date.now())) return;
+    try {
+      await navigator.clipboard.writeText(command);
+      setResult("copied");
+    } catch {
+      setResult("manual");
+    }
+  }
+  return (
+    <details className={styles.disclosure}>
+      <summary className={styles.disclosureSummary}>
+        {ar ? "تعذّر فتح الإنشاء؟" : "Can’t open creation?"}
+      </summary>
+      <div className={styles.disclosureBody}>
+        <p className={styles.mutedText}>
+          {ar ? "افتح تطبيق Telegram بنفسك بالحساب الأصلي، وابحث عن " : "Open Telegram yourself with the original account and find "}
+          <bdi dir="ltr">@{url.pathname.slice(1)}</bdi>
+          {ar ? ". أرسل أمر الربط في هذه المحادثة الخاصة فقط. لا تشاركه مع أي شخص." : ". Send the command only in this private chat. Never share it with anyone."}
+        </p>
+        <button type="button" className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+          disabled={disabled} onClick={copy}>{label}</button>
+        {result === "copied" ? <p role="status">{ar ? "تم النسخ. الصق الأمر في المحادثة وأرسله." : "Copied. Paste and send it in the chat."}</p> : null}
+        {result === "manual" ? (
+          <label>{ar ? "حدد الأمر وانسخه يدويًا" : "Select and copy manually"}
+            <input dir="ltr" style={{ width: "100%", minWidth: 0, boxSizing: "border-box" }}
+              readOnly value={command} onFocus={event => event.currentTarget.select()} />
+          </label>
+        ) : null}
+      </div>
+    </details>
+  );
+}
