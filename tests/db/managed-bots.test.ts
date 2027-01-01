@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { channelConnections, channelLinkAttempts, managedBotAttempts, managedBotEnrollments, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
+import { invitations, channelUpdates, channelConnections, channelLinkAttempts, managedBotAttempts, managedBotEnrollments, memberships, notificationBots, notificationTargets, stores, users } from "@/db/schema";
 import type { Database } from "@/db/types";
 import { NextRequest } from "next/server";
 import { POST as managedBotsRoute } from "@/app/api/stores/[storeId]/managed-bots/[purpose]/route";
@@ -1319,4 +1319,63 @@ test("Switch blocks a concurrent purpose and cancellation invalidates the replac
   await f.event("storefront", { message: message(99, { text: `/start ${challenge(fresh.managerLink)}` }) });
   expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
   expect((await db.select().from(managedBotEnrollments).where(eq(managedBotEnrollments.storeId, f.store.id)))[0].telegramUserId).toBe("42");
+});
+
+test.each(["new", "expired", "uninvited"] as const)("Discovery storefront start for %s owner proof", async mode => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request("storefront");
+  const offset = mode === "new" ? 0 : mode === "expired" ? 10 : 20;
+  const actor = 521001 + offset;
+  const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+  await f.event("storefront", { message: message(actor, { text: `/start ${challenge(attempt.managerLink)}` }) });
+  const bot = { id: 59101 + offset, is_bot: true, username: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername };
+  f.botNames.set(String(bot.id), bot.username);
+  await f.event("storefront", { managed_bot: { user: { id: actor, is_bot: false }, bot } });
+  await provisionManagedBot(db, { ...req, attemptId: attempt.id, managerProvider: f.managerProvider, provider: f.provider });
+  const status = await getTelegramChannelStatus(db, f.owner, req.storeId);
+  const link = status.attempt!;
+  const connectionId = status.connection!.id;
+  const secretHeader = f.provider.setWebhook.mock.lastCall![0].secretToken;
+  const now = new Date();
+  const provider = { ...f.provider, sendRichMessage: vi.fn(async () => ({ messageId: 102 })),
+    deleteMessage: vi.fn(async () => undefined) };
+  const send = (id: number, text: string, at = now, date = at, update = ++updateId) =>
+    handleTelegramWebhook(db, { connectionId, secretHeader, provider, now: at, appOrigin: dashboard,
+      rawBody: Buffer.from(JSON.stringify({ update_id: update, message: message(id, { text, date: Math.floor(date.getTime() / 1000) }) })) });
+  const state = async () => (await db.select().from(channelConnections).where(eq(channelConnections.id, connectionId)))[0].status;
+  const command = `/start ${challenge(link.deepLink)}`;
+  if (mode !== "uninvited") await db.insert(invitations).values({
+    storeId: req.storeId, createdBy: f.owner.userId, acceptedBy: f.owner.userId, acceptedAt: now,
+    tokenHash: randomUUID(), role: "owner", email: f.owner.email, expiresAt: new Date(+now + 60_000),
+  });
+  await send(actor + 1, command);
+  await send(actor, "/start");
+  expect(await state()).toBe("linking");
+  if (mode === "uninvited") {
+    await send(actor, command);
+    expect(await state()).toBe("linking");
+    return;
+  }
+  const when = mode === "expired" ? new Date(+now + 900_000) : now;
+  if (mode === "expired") {
+    await db.update(channelLinkAttempts).set({ state: "candidate_recorded", candidateTelegramUserId: String(actor),
+      candidateChatId: String(actor), candidateRecordedAt: now }).where(eq(channelLinkAttempts.id, link.id));
+    await send(actor, "/start", when, now);
+    await send(actor + 1, "/start", when);
+    await send(actor, command, when);
+    expect(await state()).toBe("linking");
+  }
+  const id = ++updateId;
+  const text = mode === "expired" ? "/start" : command;
+  await send(actor, text, when, when, id);
+  expect(await state()).toBe("active");
+  expect(await send(actor, text, when, when, id)).toBe("duplicate");
+  expect((await db.select().from(stores).where(eq(stores.id, req.storeId)))[0]).toMatchObject({
+    status: "active", orderIntakeEnabled: false, orderIntakeRevision: 1,
+  });
+  await send(actor + 1, "/start", when);
+  const rows = await db.select().from(channelUpdates).where(eq(channelUpdates.connectionId, connectionId));
+  expect(rows.filter(row => row.kind === "browse" && row.buyerId && row.status === "processed")).toHaveLength(2);
+  if (mode === "expired") expect((await db.select().from(channelLinkAttempts).where(eq(channelLinkAttempts.id, link.id)))[0].state).toBe("expired");
 });
