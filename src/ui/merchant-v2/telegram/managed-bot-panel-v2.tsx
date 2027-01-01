@@ -535,6 +535,22 @@ export function ManagedBotPanelV2({
               <span>{copy.retryCheck}</span>
             </button>
           </div>
+          {managerHref?.startsWith("intent:") ? (
+            <details className={styles.disclosure}>
+              <summary className={styles.disclosureSummary}>
+                {locale === "ar" ? "لم يرد البوت على بدء؟" : "No reply to Start?"}
+              </summary>
+              <div className={styles.disclosureBody}>
+                <p className={styles.mutedText}>
+                  {locale === "ar" ? "جرّب الرابط الرسمي للمحاولة نفسها واختر تطبيق Telegram." : "Try the official link for the same attempt and choose the Telegram app."}
+                </p>
+                <a className={`button button-secondary ${styles.actionBtn} ${styles.actionSecondary}`}
+                  href={attempt.managerLink} rel="noreferrer" target="_blank">
+                  {locale === "ar" ? "فتح رابط Telegram الرسمي" : "Open official Telegram link"}
+                </a>
+              </div>
+            </details>
+          ) : null}
         </div>
       ) : (
         <div className={styles.stateStack}>
