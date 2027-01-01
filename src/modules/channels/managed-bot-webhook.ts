@@ -645,7 +645,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
         isNull(managedBotAttempts.childBotId),
       )).for("update", { of: managedBotAttempts }).limit(1);
     if (!attempt ||
-        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return null;
+        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return "guide" as const;
     // Telegram message dates have second precision. Do not let an old bare
     // Start from before this attempt select its replacement after cancellation.
     if (!event.challenge && (!event.date || event.date < attempt.attempt.createdAt)) return "guide" as const;
