@@ -1,3 +1,5 @@
+import { telegramBuyerChatId } from "../../src/modules/channels/buyer-session";
+import * as notificationTransport from "../../src/modules/channels/notification-transport";
 import { randomUUID } from "node:crypto";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
 import { NextRequest } from "next/server";
@@ -3895,4 +3897,50 @@ test.each(["relay", "discovery", "production"])("managed %s actual COD checkout 
   expect(await send(confirmRaw)).toBe("duplicate");
   expect(queued).toHaveLength(discovery ? 2 : 1);
   expect(sentCount()).toBe(initial + 1);
+});
+
+test("buyer routes require the same connection, bot and a private numeric chat", () => {
+  const row = { connectionId: randomUUID(), providerBotId: BOT_A.id, providerUserId: "500001" };
+  expect(telegramBuyerChatId(row, row.connectionId, BOT_A.id)).toBe("500001");
+  expect(telegramBuyerChatId(row, randomUUID(), BOT_A.id)).toBeNull();
+  expect(telegramBuyerChatId(row, row.connectionId, BOT_B.id)).toBeNull();
+  for (const providerUserId of ["", "0", "-100123", "buyer", "1.2"]) {
+    expect(telegramBuyerChatId({ ...row, providerUserId }, row.connectionId, BOT_A.id)).toBeNull();
+  }
+});
+
+test("receipt delivery cannot substitute another buyer, store or replacement storefront", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const other = await activeTenant(admin, "B", TOKEN_B, BOT_B, provider);
+  const from = "500001";
+  const checkout = await checkoutToReview(tenant, provider, from);
+  await sendText(other, provider, from, "/start");
+  await sendText(tenant, provider, "500002", "/start");
+  const foreign = await buyerSession(other.connectionId, from);
+  const neighbor = await buyerSession(tenant.connectionId, "500002");
+  provider.queueFailure("sendMessage", "provider_rejected");
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: checkout.reviewMessageId, data: checkout.confirmData,
+  }), provider)).toBe("retry");
+  const [intent] = await db.select().from(notificationIntents)
+    .where(eq(notificationIntents.buyerId, checkout.buyerId));
+  expect(intent.status).toBe("failed");
+  const transport = notificationTransport.createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const before = provider.calls("sendMessage").length;
+  for (const wrong of [
+    { ...intent, buyerId: neighbor.buyer.id },
+    { ...intent, storeId: other.storeId, buyerId: foreign.buyer.id },
+  ]) {
+    expect(await transport.deliverBuyer({ intent: wrong })).toEqual({
+      outcome: "terminal", errorCode: "order_missing",
+    });
+  }
+  await db.update(channelConnections).set({ providerBotId: "900003" })
+    .where(eq(channelConnections.id, tenant.connectionId));
+  expect(await transport.deliverBuyer({ intent })).toEqual({
+    outcome: "terminal", errorCode: "channel_buyer_missing",
+  });
+  expect(provider.calls("sendMessage")).toHaveLength(before);
 });
