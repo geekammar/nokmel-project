@@ -150,7 +150,11 @@ test("correlates authenticated manager creation and rejects wrong roles, users, 
 
   // Wrong manager challenge gets a generic guide; the creation gets its
   // scoped return link. Neither a wrong role nor actor may issue a request.
-  expect(f.provider.sendMessage).toHaveBeenCalledTimes(2);
+  expect(f.provider.sendMessage).toHaveBeenCalledTimes(3);
+  expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    token: managers.storefront, chatId: "99",
+    keyboard: [[{ text: "Back to Nokmel", url: dashboard }]],
+  }));
   expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
     token: managers.merchant, chatId: "42",
     keyboard: [[{ text: "Back to Nokmel", url: dashboard }]],
@@ -1171,8 +1175,10 @@ test.each(["storefront", "merchant"] as const)("plain Start resumes only the cur
   const req = f.request(purpose);
   const t0 = new Date(Math.floor(Date.now() / 1000) * 1000);
   const first = (await managedBotAttempt(db, { ...req, start: true, now: t0 }))!;
-  const start = (id: number, text: string, date: Date, updateId: number, now = date) =>
-    f.event(purpose, { message: message(id, { text, date: date.getTime() / 1000, language_code: "ar" }) }, { updateId, now });
+  const start = (id: number, text: string, date: Date, updateId: number, now = date) => {
+    const msg = message(id, { text, date: date.getTime() / 1000 });
+    return f.event(purpose, { message: { ...msg, from: { ...msg.from, language_code: "ar" } } }, { updateId, now });
+  };
   // Before the challenge is proved, a bare Start cannot bind an enrollment.
   await start(actor, "/start", t0, 810000);
   expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
