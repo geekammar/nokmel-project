@@ -148,7 +148,17 @@ test("correlates authenticated manager creation and rejects wrong roles, users, 
   await f.event("storefront", { message: message(42, { managed_bot_created: { bot } }) });
   expect((await managedBotAttempt(db, { ...req, start: false }))?.botUsername).toBe(username);
 
-  expect(f.provider.sendMessage).toHaveBeenCalledTimes(1);
+  // Wrong manager challenge gets a generic guide; the creation gets its
+  // scoped return link. Neither a wrong role nor actor may issue a request.
+  expect(f.provider.sendMessage).toHaveBeenCalledTimes(3);
+  expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    token: managers.storefront, chatId: "99",
+    keyboard: [[{ text: "Back to Nokmel", url: dashboard }]],
+  }));
+  expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    token: managers.merchant, chatId: "42",
+    keyboard: [[{ text: "Back to Nokmel", url: dashboard }]],
+  }));
   expect(f.provider.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
     chatId: "42",
     keyboard: [[{
@@ -1156,4 +1166,76 @@ test("Distinct undated updates do not silently select either bot; dated creation
   expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({ botUsername: "second_custom_bot", candidateUsername: null });
   expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
   expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+});
+
+test.each(["storefront", "merchant"] as const)("plain Start resumes only the current verified %s attempt after cancellation", async purpose => {
+  const f = await fixture();
+  const actor = purpose === "storefront" ? 8391001 : 8391002;
+  const otherActor = actor + 100;
+  const req = f.request(purpose);
+  const t0 = new Date(Math.floor(Date.now() / 1000) * 1000);
+  const first = (await managedBotAttempt(db, { ...req, start: true, now: t0 }))!;
+  const start = (id: number, text: string, date: Date, updateId: number, now = date) => {
+    const msg = message(id, { text, date: date.getTime() / 1000 });
+    return f.event(purpose, { message: { ...msg, from: { ...msg.from, language_code: "ar" } } }, { updateId, now });
+  };
+  // Before the challenge is proved, a bare Start cannot bind an enrollment.
+  await start(actor, "/start", t0, 810000);
+  expect(f.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  expect(f.provider.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+    chatId: String(actor), token: managers[purpose],
+    keyboard: [[{ text: "العودة إلى نكمل", url: dashboard }]],
+  }));
+  await start(actor, `/start ${challenge(first.managerLink)}`, t0, 810001);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  await cancelManagedBotAttempt(db, { ...req, attemptId: first.id, now: new Date(t0.getTime() + 1000) });
+  const t1 = new Date(t0.getTime() + 2000);
+  const second = (await managedBotAttempt(db, { ...req, start: true, now: t1 }))!;
+  const t2 = new Date(t1.getTime() + 1000);
+  expect(second.id).not.toBe(first.id);
+  await start(otherActor, "/start", t2, 810002);
+  await start(actor, `/start ${challenge(first.managerLink)}`, t2, 810003);
+  await start(actor, "/start malformed", t2, 810004);
+  await start(actor, "/start", t0, 810005, t2); // delayed from before the new attempt
+  await f.event(purpose, { message: message(actor, { text: "/start" }) }, { now: t2, updateId: 810006 });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  expect((await managedBotAttempt(db, { ...req, start: false, now: t2 }))?.telegramUserId).toBeNull();
+
+  const wrongPurpose = purpose === "storefront" ? "merchant" : "storefront";
+  await f.event(wrongPurpose, { message: message(actor, { text: "/start", date: t2.getTime() / 1000 }) }, { now: t2, updateId: 810007 });
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledOnce();
+  await start(actor, "/start", t2, 810008);
+  await start(actor, "/start", t2, 810008); // same delivery is idempotent
+  expect(f.managerProvider.requestManagedBot).toHaveBeenCalledTimes(2);
+  expect(f.managerProvider.requestManagedBot).toHaveBeenLastCalledWith(expect.objectContaining({
+    requestId: Buffer.from(second.id.slice(0, 8), "hex").readInt32BE(),
+    token: managers[purpose], chatId: String(actor),
+  }));
+  expect((await managedBotAttempt(db, { ...req, start: false, now: t2 }))?.telegramUserId).toBe(String(actor));
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+  expect(f.managerProvider.replaceManagedBotToken).not.toHaveBeenCalled();
+});
+
+test("plain Start never guesses across two active enrollments or revives an expired attempt", async () => {
+  const a = await fixture();
+  const b = await fixture();
+  const actor = 8391003;
+  const t0 = new Date(Math.floor(Date.now() / 1000) * 1000);
+  for (const f of [a, b]) await db.update(managedBotEnrollments).set({ telegramUserId: String(actor) })
+    .where(eq(managedBotEnrollments.storeId, f.store.id));
+  const req = a.request("storefront");
+  const attempt = (await managedBotAttempt(db, { ...req, start: true, now: t0 }))!;
+  const t1 = new Date(t0.getTime() + 1000);
+  const bare = (date: Date) => ({ message: message(actor, { text: "/start", date: date.getTime() / 1000 }) });
+  await a.event("storefront", bare(t1), { now: t1 });
+  expect(a.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  expect(a.provider.sendMessage).toHaveBeenCalledOnce();
+  await db.update(managedBotEnrollments).set({ status: "revoked", revokedAt: t1 }).where(eq(managedBotEnrollments.storeId, b.store.id));
+  await a.event("storefront", bare(attempt.expiresAt), { now: attempt.expiresAt });
+  expect(a.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  expect(a.provider.sendMessage).toHaveBeenCalledTimes(2);
+  await db.update(managedBotEnrollments).set({ status: "revoked", revokedAt: t1 }).where(eq(managedBotEnrollments.storeId, a.store.id));
+  await a.event("storefront", bare(t1), { now: t1 });
+  expect(a.managerProvider.requestManagedBot).not.toHaveBeenCalled();
+  expect(a.provider.sendMessage).toHaveBeenCalledTimes(3);
 });

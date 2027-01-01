@@ -474,6 +474,12 @@ for (const purpose of ["storefront", "merchant"] as const) {
     await expect(fallback).toBeVisible();
     await expect(check).toBeVisible();
     await expect(fallback).toHaveAttribute("href", /#Intent;scheme=tg;package=org\.telegram\.messenger;S\.browser_fallback_url=/);
+    const official = panel.locator(`a[href="${attempt.managerLink}"]`);
+    await expect(official).toBeHidden();
+    await panel.getByText("No reply to Start?", { exact: true }).click();
+    await expect(official).toBeVisible();
+    await expect(official).toHaveAttribute("href", attempt.managerLink);
+    await panel.getByText("No reply to Start?", { exact: true }).click();
     const primary = (await fallback.boundingBox())!;
     const secondary = (await check.boundingBox())!;
     expect(Math.abs(primary.width - secondary.width)).toBeLessThanOrEqual(1);

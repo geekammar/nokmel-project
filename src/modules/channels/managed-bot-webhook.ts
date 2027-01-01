@@ -592,19 +592,43 @@ export async function handleManagedBotWebhook(db: Database, input: {
   const pendingMarker = `pending:${event.updateId}:${now.getTime() + START_IN_FLIGHT_LEASE_MS}`;
   const request = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${manager.botId + ":" + event.userId}, 0))`);
-    const challengeHash = hashChannelSecret(event.challenge);
-    const [candidate] = await tx.select({
+    // A deep-link challenge is still required for initial identity binding.
+    // A *bare* Start may only resume an already verified owner with exactly
+    // one active enrollment and one live creation attempt for this manager.
+    // Never use the fallback for an invalid, expired or cancelled challenge.
+    let fallbackOwner: { storeId: string; ownerId: string } | undefined;
+    if (!event.challenge) {
+      if (!event.bare || !event.date || event.date > now) return "guide" as const;
+      const enrolled = await tx.select({
+        storeId: managedBotEnrollments.storeId,
+        ownerId: managedBotEnrollments.ownerId,
+      }).from(managedBotEnrollments).where(and(
+        eq(managedBotEnrollments.status, "active"),
+        eq(managedBotEnrollments.telegramUserId, event.userId),
+      )).limit(2);
+      if (enrolled.length !== 1) return "guide" as const;
+      fallbackOwner = enrolled[0];
+    }
+    const proofScope = event.challenge
+      ? eq(managedBotAttempts.challengeHash, hashChannelSecret(event.challenge))
+      : and(eq(managedBotAttempts.storeId, fallbackOwner!.storeId),
+        eq(managedBotAttempts.ownerId, fallbackOwner!.ownerId),
+        or(isNull(managedBotAttempts.telegramUserId), eq(managedBotAttempts.telegramUserId, event.userId)),
+        notHistoricalRecovery);
+    const candidates = await tx.select({
       id: managedBotAttempts.id,
       storeId: managedBotAttempts.storeId,
       ownerId: managedBotAttempts.ownerId,
     }).from(managedBotAttempts).where(and(
       scope,
       gt(managedBotAttempts.expiresAt, now),
-      eq(managedBotAttempts.challengeHash, challengeHash),
-        isNotNull(managedBotAttempts.challengeCiphertext),
+      proofScope,
+      isNotNull(managedBotAttempts.challengeCiphertext),
       isNull(managedBotAttempts.childBotId),
-    )).limit(1);
-    if (!candidate || !(await preProofManagedOwnerEligible(tx, candidate.storeId, candidate.ownerId))) return null;
+    )).limit(2);
+    const candidate = candidates[0];
+    if (candidates.length !== 1 || !candidate ||
+        !(await preProofManagedOwnerEligible(tx, candidate.storeId, candidate.ownerId))) return "guide" as const;
 
     const [attempt] = await tx.select({
       attempt: managedBotAttempts,
@@ -616,14 +640,17 @@ export async function handleManagedBotWebhook(db: Database, input: {
         scope,
         eq(managedBotAttempts.id, candidate.id),
         gt(managedBotAttempts.expiresAt, now),
-        eq(managedBotAttempts.challengeHash, challengeHash),
+        proofScope,
         isNotNull(managedBotAttempts.challengeCiphertext),
         isNull(managedBotAttempts.childBotId),
       )).for("update", { of: managedBotAttempts }).limit(1);
     if (!attempt ||
-        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return null;
+        (attempt.attempt.telegramUserId && attempt.attempt.telegramUserId !== event.userId)) return "guide" as const;
+    // Telegram message dates have second precision. Do not let an old bare
+    // Start from before this attempt select its replacement after cancellation.
+    if (!event.challenge && (!event.date || event.date < attempt.attempt.createdAt)) return "guide" as const;
 
-    if (parseManagedCreationCandidate(attempt.attempt.managerStartUpdateId)) return null;
+    if (parseManagedCreationCandidate(attempt.attempt.managerStartUpdateId)) return "guide" as const;
     const prior = parseManagerStartMarker(attempt.attempt.managerStartUpdateId);
     if (prior.kind === "pending" && prior.leaseUntilMs > now.getTime()) return null;
     if ((prior.kind === "sent" || prior.kind === "ambiguous" || prior.kind === "legacy") &&
@@ -639,7 +666,8 @@ export async function handleManagedBotWebhook(db: Database, input: {
       eq(managedBotEnrollments.ownerId, candidate.ownerId),
       eq(managedBotEnrollments.status, "active"),
     )).for("update").limit(1);
-    if (!enrollment || (enrollment.telegramUserId && enrollment.telegramUserId !== event.userId)) return null;
+    if (!enrollment || (enrollment.telegramUserId && enrollment.telegramUserId !== event.userId) ||
+        (!event.challenge && enrollment.telegramUserId !== event.userId)) return "guide" as const;
     if (!enrollment.telegramUserId) await tx.update(managedBotEnrollments).set({ telegramUserId: event.userId })
       .where(and(eq(managedBotEnrollments.storeId, candidate.storeId), eq(managedBotEnrollments.ownerId, candidate.ownerId), isNull(managedBotEnrollments.telegramUserId)));
     await tx.update(managedBotAttempts).set({
@@ -651,6 +679,27 @@ export async function handleManagedBotWebhook(db: Database, input: {
     }).where(eq(managedBotAttempts.id, attempt.attempt.id));
     return { ...attempt, priorRawMarker };
   });
+  if (request === "guide") {
+    // A private, authenticated manager update requested Start but did not
+    // uniquely identify a valid attempt. No store identity or token is shared.
+    console.info("Managed bot start needs dashboard continuation.", {
+      purpose: input.purpose, kind: event.challenge ? "challenge" : event.bare ? "bare" : "malformed",
+    });
+    const ar = event.locale === "ar";
+    try {
+      await (input.managerNotice ?? input.provider).sendMessage({
+        token: manager.token, chatId: event.userId,
+        text: ar
+          ? "افتح نكمل، ثم من إعدادات Telegram اضغط متابعة في Telegram للمحاولة الحالية وأعد الضغط على بدء."
+          : "Open Nokmel, go to Telegram settings, choose Continue in Telegram for the current attempt, then tap Start again.",
+        keyboard: [[{ text: ar ? "العودة إلى نكمل" : "Back to Nokmel", url: assertAppOrigin(process.env.APP_ORIGIN) }]],
+      });
+    } catch (error) {
+      if (!(error instanceof TelegramProviderError) && !(error instanceof AppError)) throw error;
+      console.warn("Managed bot start guidance could not be sent.", { purpose: input.purpose });
+    }
+    return;
+  }
   if (!request) return;
 
   const ar = request.locale === "ar";
@@ -666,6 +715,7 @@ export async function handleManagedBotWebhook(db: Database, input: {
       suggestedName: input.purpose === "merchant" ? (ar ? "مساعد متجري" : "My Store Assistant") : Array.from(request.name).slice(0, 48).join(""),
       suggestedUsername: request.attempt.suggestedUsername,
     });
+    console.info("Managed bot creation request sent.", { purpose: input.purpose, kind: event.challenge ? "challenge" : "verified-resume" });
     await db.update(managedBotAttempts).set({
       managerStartUpdateId: `sent:${event.updateId}`,
     }).where(and(
