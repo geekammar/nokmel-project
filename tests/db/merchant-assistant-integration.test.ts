@@ -248,6 +248,9 @@ test("C4 readiness read model tracks full managed lifecycle, redacts secrets, en
     provider,
   });
   const [mAttemptRow] = await db.select().from(managedBotAttempts).where(eq(managedBotAttempts.id, attempt!.id));
+  const suggested = vi.mocked(managerProvider.requestManagedBot).mock.lastCall![0].suggestedUsername;
+  expect(suggested).toBe("maistoreagentbot");
+  expect(mAttemptRow.suggestedUsername).not.toBe(suggested);
   await handleManagedBotWebhook(db, {
     purpose: "merchant",
     secretHeader: SECRET_M,
@@ -258,7 +261,7 @@ test("C4 readiness read model tracks full managed lifecycle, redacts secrets, en
         chat: { id: Number(TG_USER_ID), type: "private" },
         from: { id: Number(TG_USER_ID), is_bot: false, username: "mai_owner" },
         managed_bot_created: {
-          bot: { id: 88101, is_bot: true, username: mAttemptRow.suggestedUsername },
+          bot: { id: 88101, is_bot: true, username: suggested },
         },
       },
     })),

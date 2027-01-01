@@ -1382,3 +1382,25 @@ test.each(["new", "expired", "uninvited"] as const)("Discovery storefront start 
   expect(rows.filter(row => row.kind === "browse" && row.buyerId && row.status === "processed")).toHaveLength(2);
   if (mode === "expired") expect((await db.select().from(channelLinkAttempts).where(eq(channelLinkAttempts.id, link.id)))[0].state).toBe("expired");
 });
+
+test.each(["storefront", "merchant"] as const)("Discovery %s keeps a short suggestion after cancellation without trusting a late update", async purpose => {
+  discoveryManagerEnv();
+  const f = await fixture();
+  const req = f.request(purpose);
+  const actor = purpose === "storefront" ? 611001 : 611002;
+  async function start(id: number) {
+    const attempt = (await managedBotAttempt(db, { ...req, start: true }))!;
+    await f.event(purpose, { message: message(actor, { text: `/start ${challenge(attempt.managerLink)}` }) }, { updateId: id });
+    return { attempt, username: f.managerProvider.requestManagedBot.mock.lastCall![0].suggestedUsername };
+  }
+  const first = await start(990001);
+  await cancelManagedBotAttempt(db, { ...req, attemptId: first.attempt.id });
+  const next = await start(990010);
+  expect(next.username).toBe(first.username);
+  const bot = { id: actor + 100, is_bot: true, username: first.username };
+  await f.event(purpose, { managed_bot: { user: { id: actor, is_bot: false }, bot } }, { updateId: 990011 });
+  expect(await managedBotAttempt(db, { ...req, start: false })).toMatchObject({
+    id: next.attempt.id, botUsername: null, candidateUsername: first.username,
+  });
+  expect(f.managerProvider.getManagedBotToken).not.toHaveBeenCalled();
+});

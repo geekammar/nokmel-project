@@ -513,7 +513,25 @@ export async function handleManagedBotWebhook(db: Database, input: {
       )).limit(2);
       if (exactMatches.length > 1) return;
       let candidate = exactMatches[0];
-      const changedUsername = !candidate;
+      // A repeated public suggestion is not a unique correlation token.
+      // For a previously started, unclaimed attempt with the same actor,
+      // require the same fresh proof / explicit selection as an edited name.
+      let changedUsername = !candidate;
+      if (candidate && discovery && !recoveryUpdate && candidate.challengeCiphertext) {
+        const [previous] = await tx.select({ id: managedBotAttempts.id }).from(managedBotAttempts).where(and(
+          eq(managedBotAttempts.managerBotId, manager.botId),
+          eq(managedBotAttempts.purpose, input.purpose),
+          eq(managedBotAttempts.telegramUserId, event.userId),
+          sql`${managedBotAttempts.id} <> ${candidate.id}`,
+          isNull(managedBotAttempts.childBotId), isNotNull(managedBotAttempts.managerStartUpdateId),
+          sql`split_part(${managedBotAttempts.suggestedUsername}, ':', 1) = ${event.username}`,
+        )).limit(1);
+        if (previous) {
+          if (event.createdAt && (event.createdAt.getTime() < Math.floor(candidate.createdAt.getTime() / 1000) * 1000 ||
+              event.createdAt > candidate.expiresAt || event.createdAt > now)) return;
+          changedUsername = true;
+        }
+      }
       if (!candidate && (input.purpose === "merchant" || discovery) && (event.createdAt || discoveryCreationUpdate)) {
         // Telegram does not echo request_id. Match only one fresh, owner-proven
         // request; a cancellation does not permanently disable custom usernames.
