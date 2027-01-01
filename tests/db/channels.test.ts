@@ -55,6 +55,7 @@ import {
 import { switchPricingMode, switchToPickup } from "./shipping-settings";
 import {
   confirmTelegramBotLink,
+  createNotificationTransport,
   confirmNotificationBotLink,
   getNotificationBotStatus,
   handleNotificationBotWebhook,
@@ -77,7 +78,7 @@ import {
 } from "../../src/modules/channels/connections";
 import { channelBotCopy } from "../../src/modules/channels/copy";
 import { updateCashOnDeliverySettings, updateManualWalletSettings } from "../../src/modules/payments";
-import { enqueueMerchantEventTx } from "../../src/modules/notifications";
+import { dispatchBuyerIntentById, enqueueMerchantEventTx } from "../../src/modules/notifications";
 import { canDownloadDiscoveryPaymentProof } from "../../src/modules/channels/staging-telegram-transport";
 import { scheduleStagingOrderPlacedAlert } from "../../src/modules/channels/staging-order-alerts";
 import { closeDatabase } from "../../src/db/client";
@@ -2929,6 +2930,38 @@ test.each(["provider_rejected", "ambiguous"] as const)(
   expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(failure === "ambiguous" ? 0 : 1);
 });
 
+
+test("a pending receipt retry fails closed after the storefront bot identity changes", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const checkout = await checkoutToReview(tenant, provider, "500001");
+  provider.queueFailure("sendMessage", "provider_rejected");
+  const raw = callbackQuery({
+    updateId: nextUpdateId(), from: "500001",
+    messageId: checkout.reviewMessageId, data: checkout.confirmData,
+  });
+  expect(await webhook(tenant.connectionId, tenant.secret, raw, provider)).toBe("retry");
+  const [order] = await db.select().from(orders).where(eq(orders.storeId, tenant.storeId));
+  const [intent] = await db.select().from(notificationIntents).where(eq(notificationIntents.orderId, order.id));
+  expect(intent).toMatchObject({ status: "failed", buyerId: checkout.buyerId });
+  expect(intent.nextAttemptAt).not.toBeNull();
+
+  // Model an account replacement between the definite failure and the retry.
+  // Retain the original buyer and its receipt; only change the provider identity.
+  await db.update(channelConnections).set({ providerBotId: BOT_B.id })
+    .where(eq(channelConnections.id, tenant.connectionId));
+  const before = provider.calls("sendMessage").length;
+  expect(await dispatchBuyerIntentById(db, {
+    intentId: intent.id,
+    transport: createNotificationTransport(db, { provider, appOrigin: ORIGIN }),
+    now: new Date(intent.nextAttemptAt!.getTime() + 1_000),
+  })).toBe("terminal");
+  expect(provider.calls("sendMessage")).toHaveLength(before);
+  const [after] = await db.select().from(notificationIntents).where(eq(notificationIntents.id, intent.id));
+  expect(after).toMatchObject({ status: "failed", lastErrorCode: "channel_buyer_missing", nextAttemptAt: null });
+  expect(await db.select().from(orders).where(eq(orders.storeId, tenant.storeId))).toEqual([order]);
+});
 
 test("disabling cash on delivery invalidates an open COD review and lets the buyer switch to Vodafone Cash", async () => {
   const admin = await adminPrincipal();
