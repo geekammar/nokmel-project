@@ -1,10 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
-import { catalogCopy } from "@/i18n/catalog";
+import { catalogLanguage } from "@/ui/merchant-v2/catalog/course-copy";
 import { identityCopy } from "@/i18n/identity";
 import { isLocale } from "@/i18n/locale";
-import { merchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import { getMerchantProduct, listCategories, getProductDelivery } from "@/modules/catalog";
 import { loadSalesSettings } from "@/modules/checkout";
 import { isMerchantWriter } from "@/modules/identity";
@@ -65,8 +64,9 @@ export default async function ProductEditPage({
 
   const delivery = isMerchantWriter(access.role)
     ? await getProductDelivery(db, principal, storeId, productId) : null;
-  const copy = catalogCopy[locale];
-  const v2Copy = merchantV2CatalogCopy[locale];
+  const query = await searchParams;
+  const completing = query.delivery === "complete" && delivery?.enabled && product.status === "draft";
+  const { copy, v2Copy } = catalogLanguage(locale, settings, Boolean(delivery?.enabled));
   const identity = identityCopy[locale];
   const storeStatus: "draft" | "active" | "paused" | "suspended" =
     access.storeStatus === "active" && !salesStatus.orderIntakeEnabled
@@ -84,9 +84,9 @@ export default async function ProductEditPage({
 
   return (
     <div className={catalogStyles.stack}>
-      <Link className={`${catalogStyles.backLink} workspace-back`} href={catalogListLocation(productsHref, listContext)}>
+      <Link className={`${catalogStyles.backLink} workspace-back`} href={query.guided === "launch" ? `/${locale}/app/stores/${storeId}?setup=guide` : catalogListLocation(productsHref, listContext)}>
         <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
-        <span>{copy.products.backToProducts}</span>
+        <span>{query.guided === "launch" ? (locale === "ar" ? "العودة لخطوات التجهيز" : "Back to setup") : copy.products.backToProducts}</span>
       </Link>
 
       <MerchantPageHeading
@@ -121,7 +121,7 @@ export default async function ProductEditPage({
         errors={identity.errors}
         disabled={access.storeStatus === "suspended" || !isMerchantWriter(access.role)}
       />
-      {delivery && <ProductDeliveryForm initial={delivery} storeId={storeId} productId={productId} locale={locale} csrf={csrf}
+      {delivery && <ProductDeliveryForm completing={completing} initial={delivery} storeId={storeId} productId={productId} locale={locale} csrf={csrf}
         disabled={access.storeStatus === "suspended" || product.status === "archived"} />}
     </div>
   );

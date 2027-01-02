@@ -109,6 +109,7 @@ function readDraft(key: string, language: ContentLocale): Draft | null {
 const advancedFields = ["slug", "description", "descriptionLocale"];
 
 export function ProductCreateView({
+  digital = false,
   guided,
   listContext,
   storeId,
@@ -129,6 +130,7 @@ export function ProductCreateView({
   trackingEnabled,
   primaryLocale,
 }: {
+  digital?: boolean;
   guided?: boolean;
   listContext: CatalogListContext;
   storeId: string;
@@ -262,7 +264,15 @@ export function ProductCreateView({
     }
   }
 
+  const [checked, setChecked] = useState(false);
+  const missing = (field: string) => checked && (
+    (field === "name" && !draft.name.trim()) ||
+    (field === "priceMinor" && !(Number(parseMoneyInput(draft.price)) > 0)) ||
+    (field === "onHand" && trackingEnabled && parseStockInput(draft.stock) === null)
+  );
+
   function errorFor(field: string) {
+    if (missing(field)) return common.fieldErrors[field as keyof typeof common.fieldErrors];
     if (error?.field !== field) return null;
     const explicit = ["slug_taken", "media_invalid", "upload_disabled"].includes(error.code);
     return explicit
@@ -275,8 +285,8 @@ export function ProductCreateView({
       id,
       className: styles.fieldControl,
       "data-field": field,
-      "aria-invalid": error?.field === field || undefined,
-      "aria-describedby": error?.field === field ? `${id}-error` : undefined,
+      "aria-invalid": missing(field) || error?.field === field || undefined,
+      "aria-describedby": missing(field) || error?.field === field ? `${id}-error` : undefined,
     };
   }
 
@@ -294,6 +304,7 @@ export function ProductCreateView({
     if (!online || !ready || disabled || corruptRecovery || mismatchedPrice || lock.current) return;
     let current = attempt;
     if (!current) {
+      setChecked(true);
       const priceMinor = parseMoneyInput(draft.price);
       const onHand = parseStockInput(draft.stock);
       if (!draft.name.trim()) return notify("invalid_input", "name");
@@ -351,7 +362,7 @@ export function ProductCreateView({
     try {
       const endpoint = `/api/stores/${storeId}/products`;
       const id = await finishQuickProduct(
-        current,
+        digital && !current.saved ? { ...current, intent: "draft" } : current,
         async (input) => {
           const result = await postJson<{
             product: {
@@ -395,10 +406,23 @@ export function ProductCreateView({
       writeStored(draftKey, null);
       writeStored(draftImagesKey, null);
       writeStored(recoveryKey, null);
+      if (digital && current.intent === "publish") {
+        router.push(`${productsPath}/${encodeURIComponent(id)}?delivery=complete${guided ? "&guided=launch" : ""}#delivery`);
+        return;
+      }
       router.push(guided && current.intent === "publish" ? `/${locale}/app/stores/${storeId}?setup=guide` : catalogListLocation(`${productsPath}/${encodeURIComponent(id)}`, listContext));
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
       const e = caught instanceof ApiClientError ? caught : new ApiClientError("internal");
+      if (latest.saved && e.code === "invalid_input" && e.field === "deliveryMessage") {
+        clearUncertainOperation(holdId);
+        clearUncertainOperation(`${holdId}:publish`);
+        writeStored(recoveryKey, null);
+        writeStored(draftKey, null);
+        writeStored(draftImagesKey, null);
+        router.push(`${productsPath}/${encodeURIComponent(latest.saved.id)}?delivery=complete#delivery`);
+        return;
+      }
       const knownRejection = [
         "invalid_input",
         "slug_taken",
@@ -444,6 +468,7 @@ export function ProductCreateView({
       ) : null}
 
       <MerchantCard>
+        <p className={styles.fieldHint}>{locale === "ar" ? "* حقل مطلوب" : "* Required field"}</p>
         <form className={styles.stack} ref={formRef} onSubmit={submit} noValidate aria-label={copy.createTitle}>
           {/* 1. Optional product image gallery (M21) */}
           <ProductGalleryFieldV2
@@ -762,7 +787,7 @@ export function ProductCreateView({
                   loading={busy && attempt?.intent === "publish"}
                   disabled={!online || readonly || gallery.blocked}
                 >
-                  {busy && attempt?.intent === "publish" ? common.saving : f.addPublish}
+                  {busy && attempt?.intent === "publish" ? common.saving : digital ? (locale === "ar" ? "حفظ ومتابعة للتسليم" : "Save and continue to delivery") : f.addPublish}
                 </MerchantButton>
                 <MerchantButton
                   type="submit"

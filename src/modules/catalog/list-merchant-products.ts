@@ -36,7 +36,7 @@ export async function listMerchantProducts(
   db: Database,
   actor: Principal | null,
   storeIdValue: unknown,
-  input: { limit?: unknown; cursor?: unknown; search?: string; status?: MerchantProductListItem["status"] } = {},
+  input: { digitalOnly?: boolean; limit?: unknown; cursor?: unknown; search?: string; status?: MerchantProductListItem["status"] } = {},
 ): Promise<{ items: MerchantProductListItem[]; nextCursor: string | null }> {
   const storeId = assertUuid(storeIdValue, "storeId");
   await requireMerchantWorkspaceAccess(db, actor, storeId, "read");
@@ -89,6 +89,7 @@ export async function listMerchantProducts(
     .where(
       and(
         eq(products.storeId, storeId),
+        input.digitalOnly ? eq(products.automaticDelivery, true) : undefined,
         input.status ? eq(products.status, input.status) : undefined,
         pattern ? or(ilike(productContentRead.nameAr, pattern), ilike(productContentRead.nameEn, pattern), ilike(products.slug, pattern)) : undefined,
         cursor

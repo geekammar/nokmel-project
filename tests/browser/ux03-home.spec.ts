@@ -515,6 +515,8 @@ test("store preview action keeps contrast in dark appearance", async ({ page }) 
   await login(page, "merchant-d@example.test", "en");
   await openStore(page, "Store D", "en");
   await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-merchant-appearance", "light");
+  await settleMerchantTheme(page, "dark");
 
   const preview = page.locator('[data-merchant-v2="home"] a[href$="/preview"]');
   await expect(preview).toBeVisible();
@@ -914,4 +916,54 @@ test("launch guide saves a preset and first product and resumes after reload wit
   await expect(page.locator('[data-launch-task="telegram"]')).toContainText("Next");
   await expect(page.locator('[data-merchant-v2="home"] details[data-launch="resume"]')).toBeVisible();
   await expect(page.locator('[data-merchant-v2="next-step-link"]')).toBeHidden();
+});
+
+test("course setup skips shipping, validates required inputs and publishes the same digital draft", async ({ page }) => {
+  test.setTimeout(100_000);
+  const id = await createOrderStore("active", []);
+  const base = `/en/app/stores/${id}`;
+  await login(page, "merchant-d@example.test", "en");
+  await page.goto(base + "?setup=activity");
+  await waitForHydration(page);
+  const profile = page.locator('[data-launch="profile"]');
+  await profile.locator('[data-activity="courses"]').click();
+  for (const [index, value] of ["متجر", "Store", "مرحبًا", "Welcome", "+201000000009"].entries()) {
+    await profile.locator("input").nth(index).fill(value);
+  }
+  await profile.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page.locator('[data-launch-task="activity"]')).toHaveAttribute("data-complete", "true");
+  await expect(page.locator("[data-launch-task]")).toHaveCount(3);
+  await expect(page.locator("[data-launch-task]").nth(1)).toHaveAttribute("data-launch-task", "telegram");
+  await page.locator('[data-launch-task="product"]').click();
+  await expect(page.getByLabel("Course name", { exact: true })).toBeEditable();
+  const save = page.getByRole("button", { name: "Save and continue to delivery" });
+  await save.click();
+  await expect(page.locator("#new-product-name")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#new-product-price")).toHaveAttribute("aria-invalid", "true");
+  await page.locator("#new-product-name").fill("Course fixture");
+  await page.locator("#new-product-price").fill("5000");
+  await page.locator("#new-product-stock").fill("50");
+  await save.click();
+  const message = page.locator("#delivery textarea");
+  await expect(message).toBeVisible();
+  await page.goto(base + "?setup=guide");
+  await expect(page.locator('[data-launch-task="product"]')).toContainText("Finish your draft");
+  await page.locator('[data-launch-task="product"]').click();
+  await expect(message).toBeHidden();
+  await page.locator('[data-merchant-v2="m20-publish-button"]').click();
+  await expect(message).toBeVisible();
+  await message.fill("Welcome to the course");
+  await page.getByRole("button", { name: "Save delivery settings" }).click();
+  await page.getByRole("button", { name: "Go to publish button" }).click();
+  await page.locator('[data-merchant-v2="m20-publish-button"]').click();
+  await expect(page.locator('[data-merchant-v2="m20-publish-button"]')).toHaveCount(0);
+  await page.goto(base + "?setup=guide");
+  await expect(page.locator('[data-launch-task="product"]')).toHaveAttribute("data-complete", "true");
+  const { db, close } = createDatabase(process.env.E2E_DATABASE_URL!);
+  try {
+    const rows = await db.select({ status: products.status, digital: products.automaticDelivery }).from(products).where(eq(products.storeId, id));
+    expect(rows).toEqual([{ status: "published", digital: true }]);
+  } finally {
+    await close();
+  }
 });

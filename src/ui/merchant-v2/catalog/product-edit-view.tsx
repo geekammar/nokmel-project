@@ -372,6 +372,14 @@ export function ProductEditView({
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
       const code = caught instanceof Error ? caught.message : "internal";
+      if (action === "publish" && caught instanceof ApiClientError && caught.field === "deliveryMessage" && code === "invalid_input") {
+        slot.clear();
+        clearUncertainOperation(holdId, startEpoch);
+        setPreviewOpen(false);
+        setError(locale === "ar" ? "أضف رسالة التسليم واحفظها قبل النشر." : "Add and save a delivery message before publishing.");
+        document.getElementById("delivery")?.dispatchEvent(new Event("delivery-required"));
+        return;
+      }
       const resolution = productEditFailure(code, retrying);
       if (resolution === "unknown") {
         slot.write({ kind: "unknown" });
@@ -414,6 +422,7 @@ export function ProductEditView({
       setError(null);
       setErrorCode("invalid_input");
       setFieldError(!priceMinor ? "priceMinor" : "onHand");
+      event.currentTarget.querySelector<HTMLInputElement>(!priceMinor ? "#product-price" : "#product-stock")?.focus();
       return;
     }
     const imageMediaIds = gallery.beginSave();

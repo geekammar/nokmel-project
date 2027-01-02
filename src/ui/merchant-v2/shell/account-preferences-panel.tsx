@@ -72,7 +72,7 @@ function subscribeAppearance(onChange: () => void) {
   function onStorage(event: StorageEvent) {
     if (event.key !== appearanceStorageKey && event.key !== null) return;
     const mode = event.newValue;
-    applyAppearance(mode === "light" || mode === "dark" ? mode : "system");
+    applyAppearance(mode === "dark" || mode === "system" ? mode : "light");
     onChange();
   }
   window.addEventListener(appearanceChanged, onChange);
@@ -127,8 +127,7 @@ export function AccountPreferencesPanel({
   function selectAppearance(choice: Appearance) {
     applyAppearance(choice);
     try {
-      if (choice === "system") localStorage.removeItem(appearanceStorageKey);
-      else localStorage.setItem(appearanceStorageKey, choice);
+      localStorage.setItem(appearanceStorageKey, choice);
     } catch {
       // Preference still applies for the current document when storage is blocked.
     }

@@ -1,3 +1,13 @@
+/* A visual marker keeps existing localized accessible names intact. */
+.fieldLabel:has(+ input[required])::after,
+.fieldLabel[for="new-product-name"]::after,
+.fieldLabel[for="new-product-price"]::after,
+.fieldLabel[for="new-product-stock"]::after,
+.fieldLabel[for="product-name"]::after,
+.fieldLabel[for="product-price"]::after,
+.fieldLabel[for="product-stock"]::after,
+.fieldLabel[for="product-slug"]::after { content: " *"; color: var(--mv2-link); }
+
 /* Nokmel Merchant v2 — Catalog, Products & Categories (M17–M26)
  * Uses exclusively Deep Sapphire v2.1 + Calm Dark v2.2 semantic tokens.
  * Mobile-first, RTL/LTR logical properties, >= 44px touch targets.
