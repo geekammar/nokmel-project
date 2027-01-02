@@ -1,3 +1,5 @@
+import { managedBotsEnabled, telegramWebhookOrigin } from "../../src/modules/channels/managed-bot-config";
+import { stageManagers, managerPurposes } from "../../src/shared/telegram-manager-identities";
 import { afterEach, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { evaluateStagingAccess } from "../../src/http/staging-access";
@@ -435,6 +437,13 @@ test("Discovery accepts the canonical Stage domain only with matching service, c
   vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "true");
   vi.stubEnv("NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET", proof);
   vi.stubEnv("NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET", "m".repeat(43));
+  for (const purpose of managerPurposes) {
+    const prefix = "NOKMEL_STAGING_" + purpose.toUpperCase() + "_MANAGER";
+    vi.stubEnv(prefix + "_USERNAME", stageManagers[purpose].username);
+    vi.stubEnv(prefix + "_TOKEN", stageManagers[purpose].id + ":" + "A".repeat(35));
+  }
+  expect(managedBotsEnabled()).toBe(true);
+  expect(telegramWebhookOrigin()).toBe(origin);
   expect(stagingManagedEnrollment()).toMatchObject({ mode: "discovery", origin });
   expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", proof)).toBe(true);
   expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", "m".repeat(43))).toBe(false);
