@@ -515,6 +515,7 @@ test("P1: Save Integrity (Scenarios A, B, D), M51 Eligible / Recovery-Not-Ready 
     // Scenario B: Concurrent update in two independent tabs -> 409 protects newer revision!
     const ctx2 = await browser.newContext();
     try {
+      await ctx2.addInitScript(() => localStorage.setItem("nokmel-merchant-appearance", "system"));
       const page2 = await ctx2.newPage();
       await page2.setViewportSize({ width: 390, height: 844 });
       await signIn(page2, ownerEmail, "en");

@@ -151,6 +151,7 @@ test("captures the light and dark inbox and detail in Arabic and English at mobi
   test.setTimeout(240_000);
   for (const locale of ["ar", "en"] as const) {
     const context = await browser.newContext({ colorScheme: "light" });
+    await context.addInitScript(() => localStorage.setItem("nokmel-merchant-appearance", "system"));
     const page = await context.newPage();
     await login(page, "inbox-a@example.test", locale);
     await openStore(page, stores.inbox[locale], locale);
