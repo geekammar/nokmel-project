@@ -1,4 +1,4 @@
-.requiredMark { color: var(--mv2-link); margin-inline-start: 4px; }
+.requiredMark::after { content: "*"; color: var(--mv2-link); margin-inline-start: 4px; }
 .delivery:not([open]) > form { display: none; }
 /* Nokmel Merchant v2 — Catalog, Products & Categories (M17–M26)
  * Uses exclusively Deep Sapphire v2.1 + Calm Dark v2.2 semantic tokens.

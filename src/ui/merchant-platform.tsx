@@ -117,8 +117,8 @@ export function MerchantPlatform({ locale, revision, children }: { locale: Local
       const mode = localStorage.getItem(appearanceStorageKey);
       const root = document.documentElement;
       const previous = root.dataset.merchantAppearance;
-      if (mode === "light" || mode === "dark") root.dataset.merchantAppearance = mode;
-      else delete root.dataset.merchantAppearance;
+      if (mode === "system") delete root.dataset.merchantAppearance;
+      else root.dataset.merchantAppearance = mode === "dark" ? "dark" : "light";
       if (previous !== root.dataset.merchantAppearance) {
         window.dispatchEvent(new Event(appearanceChanged));
       }

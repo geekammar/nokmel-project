@@ -1,4 +1,3 @@
-import { RestoreAppearance } from "@/ui/merchant-v2/shell/restore-appearance";
 import "@/ui/merchant-v2/tokens.css";
 import "./merchant-mobile.css";
 import { matchStorefrontPreset } from "@/ui/merchant-v2/settings/storefront-presets";
@@ -85,7 +84,6 @@ export default async function StoreWorkspaceLayout({
       navLoadingLabel={merchantReadCopy[locale].loading}
       showConversations={conversationsEnabled(storeId)}
     >
-      <RestoreAppearance />
       {children}
     </MerchantShell>
   );

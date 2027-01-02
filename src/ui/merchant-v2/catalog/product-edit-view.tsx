@@ -645,7 +645,7 @@ export function ProductEditView({
               {editableName ? (
                 <>
                   <label className={styles.fieldLabel} htmlFor="product-name">
-                    {f.name}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                    {f.name}<span aria-hidden="true" className={styles.requiredMark} />
                 </label>
                   <input
                     id="product-name"
@@ -699,7 +699,7 @@ export function ProductEditView({
             <div className={styles.fieldRow}>
               <div className={styles.fieldGroup}>
                 <label className={styles.fieldLabel} htmlFor="product-price">
-                  {copy.price} (<bdi>{currencyName}</bdi>)<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                  {copy.price} (<bdi>{currencyName}</bdi>)<span aria-hidden="true" className={styles.requiredMark} />
                 </label>
                 <input
                   id="product-price"
@@ -722,7 +722,7 @@ export function ProductEditView({
               {trackingEnabled ? (
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="product-stock">
-                    {v2Copy.totalOnHandLabel}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                    {v2Copy.totalOnHandLabel}<span aria-hidden="true" className={styles.requiredMark} />
                 </label>
                   <input
                     id="product-stock"
@@ -862,7 +862,7 @@ export function ProductEditView({
 
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="product-slug">
-                    {copy.slug}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                    {copy.slug}<span aria-hidden="true" className={styles.requiredMark} />
                 </label>
                   <input
                     id="product-slug"
