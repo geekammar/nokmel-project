@@ -170,7 +170,7 @@ test("appearance follows actual AR/EN client navigation and system reset", async
       await openAccount();
       await expect(sheet.locator(`[data-appearance-choice="${mode}"]`)).toHaveAttribute("aria-checked", "true");
       expect(await page.evaluate(key => localStorage.getItem(key), appearanceStorageKey))
-        .toBe(mode === "system" ? null : mode);
+        .toBe(mode);
     }
   }
 });

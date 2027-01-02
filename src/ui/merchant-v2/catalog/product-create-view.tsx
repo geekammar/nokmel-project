@@ -483,8 +483,8 @@ export function ProductCreateView({
             {/* 2. Product name & content language */}
             <div className={styles.fieldGroup}>
               <label className={styles.fieldLabel} htmlFor="new-product-name">
-                {f.name}
-              </label>
+                {f.name}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                </label>
               <input
                 {...fieldProps("name", "new-product-name")}
                 dir="auto"
@@ -515,7 +515,7 @@ export function ProductCreateView({
             <div className={styles.fieldRow}>
               <div className={styles.fieldGroup}>
                 <label className={styles.fieldLabel} htmlFor="new-product-price">
-                  {copy.price} (<bdi>{currencyName}</bdi>)
+                  {copy.price} (<bdi>{currencyName}</bdi>)<span aria-hidden="true" className={styles.requiredMark}>*</span>
                 </label>
                 <input
                   {...fieldProps("priceMinor", "new-product-price")}
@@ -532,8 +532,8 @@ export function ProductCreateView({
               {trackingEnabled ? (
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="new-product-stock">
-                    {v2Copy.totalOnHandLabel}
-                  </label>
+                    {v2Copy.totalOnHandLabel}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                </label>
                   <input
                     {...fieldProps("onHand", "new-product-stock")}
                     dir="ltr"

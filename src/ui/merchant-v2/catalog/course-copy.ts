@@ -35,7 +35,7 @@ export function catalogLanguage(locale: "ar" | "en", settings: {
         productForm: { ...base.common.productForm, name: t("اسم الدورة", "Course name"), description: t("وصف الدورة", "Course description"),
           contentLocale: t("لغة الدورة", "Course language"), addPublish: t("إضافة الدورة ونشرها", "Add and publish course") } },
     },
-    v2Copy: { ...view, emptyCatalogTitle: t("أضف أول دورة", "Add your first course"), emptyCatalogCta: t("إضافة دورة", "Add course"),
+    v2Copy: { ...view, totalOnHandLabel: t("عدد المقاعد", "Seats"), emptyCatalogTitle: t("أضف أول دورة", "Add your first course"), emptyCatalogCta: t("إضافة دورة", "Add course"),
       emptyCatalogBody: t("ابدأ باسم الدورة وسعرها.", "Start with the course name and price."),
       defaultCategoryHint: t("يمكنك ترك القسم تلقائيًا.", "You can leave the category on automatic.") },
   };

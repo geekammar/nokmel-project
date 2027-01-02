@@ -449,6 +449,10 @@ test("07B-R1: M83-M90 visual matrix, all 7 revision transitions, offline Update 
   await page.goto(`${enStorePath}/settings/storefront`);
   await page.waitForFunction(() => Object.keys(document.getElementById("store-name-en") ?? {})
     .some((key) => key.startsWith("__reactProps$")));
+  // Request system mode explicitly; a fresh device defaults to light.
+  await page.evaluate(() => localStorage.setItem("nokmel-merchant-appearance", "system"));
+  await page.reload();
+  await expect(page.locator("html")).not.toHaveAttribute("data-merchant-appearance", /.+/);
   // Dynamic System Theme switch
   await page.emulateMedia({ colorScheme: "dark" });
   const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);

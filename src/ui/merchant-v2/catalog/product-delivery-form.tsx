@@ -112,7 +112,7 @@ export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf,
 
   return (
     <MerchantCard>
-      <details id="delivery" ref={section} open={completing}>
+      <details className={styles.delivery} id="delivery" ref={section} open={completing}>
         <summary style={{ cursor: "pointer", paddingBlock: 12, fontWeight: 600 }}>
           {c.title}{enabled && !current.message.trim() ? (locale === "ar" ? " · مطلوب قبل النشر" : " · Required before publishing") : ""}
         </summary>
@@ -147,7 +147,7 @@ export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf,
           </div>
         </fieldset>
         {feedback && <p role={feedback.error ? "alert" : "status"} className={feedback.error ? styles.fieldError : styles.fieldHint}>{feedback.text}</p>}
-        {feedback && !feedback.error && enabled && (
+        {feedback && !feedback.error && enabled && (completing || initial.enabled && !initial.message.trim()) && (
           <button className="button button-secondary" type="button" onClick={() => {
             const target = document.querySelector<HTMLElement>('[data-merchant-v2="m20-publish-button"]');
             target?.scrollIntoView({ block: "center" });

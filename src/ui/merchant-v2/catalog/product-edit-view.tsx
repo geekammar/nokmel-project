@@ -645,8 +645,8 @@ export function ProductEditView({
               {editableName ? (
                 <>
                   <label className={styles.fieldLabel} htmlFor="product-name">
-                    {f.name}
-                  </label>
+                    {f.name}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                </label>
                   <input
                     id="product-name"
                     className={styles.fieldControl}
@@ -699,7 +699,7 @@ export function ProductEditView({
             <div className={styles.fieldRow}>
               <div className={styles.fieldGroup}>
                 <label className={styles.fieldLabel} htmlFor="product-price">
-                  {copy.price} (<bdi>{currencyName}</bdi>)
+                  {copy.price} (<bdi>{currencyName}</bdi>)<span aria-hidden="true" className={styles.requiredMark}>*</span>
                 </label>
                 <input
                   id="product-price"
@@ -722,8 +722,8 @@ export function ProductEditView({
               {trackingEnabled ? (
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="product-stock">
-                    {v2Copy.totalOnHandLabel}
-                  </label>
+                    {v2Copy.totalOnHandLabel}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                </label>
                   <input
                     id="product-stock"
                     className={styles.fieldControl}
@@ -862,8 +862,8 @@ export function ProductEditView({
 
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="product-slug">
-                    {copy.slug}
-                  </label>
+                    {copy.slug}<span aria-hidden="true" className={styles.requiredMark}>*</span>
+                </label>
                   <input
                     id="product-slug"
                     className={styles.fieldControl}
