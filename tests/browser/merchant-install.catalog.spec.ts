@@ -186,7 +186,10 @@ for (const locale of ["ar", "en"] as const) {
     expect(writes).toEqual([]);
     await page.goto(shortcut);
     await expect(page).toHaveURL(new RegExp(`/${locale}/app/stores/[a-f0-9-]+/orders$`));
-    const privatePage = await page.request.get(page.url());
+    // Retry one transient transport reset on this read-only cache-policy probe.
+    // Do not retry the browser journey or any mutation.
+    const privatePage = await page.request.get(page.url(), { maxRetries: 1 });
+    expect(privatePage.status()).toBe(200);
     expect(privatePage.headers()["cache-control"]).toContain("no-store");
     await page.locator('[data-merchant-v2="account-trigger"]').click();
     const dormant = await context.newPage();
