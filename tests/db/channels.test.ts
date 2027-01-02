@@ -1,5 +1,8 @@
+import { telegramBuyerChatId } from "../../src/modules/channels/buyer-session";
+import * as notificationTransport from "../../src/modules/channels/notification-transport";
 import { randomUUID } from "node:crypto";
 import { seedVerifiedFounder } from "../fixtures/founder-mfa";
+import { SecondChannelFixture } from "../fixtures/second-channel";
 import { NextRequest } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -55,7 +58,10 @@ import {
 import { switchPricingMode, switchToPickup } from "./shipping-settings";
 import {
   confirmTelegramBotLink,
+  createNotificationTransport,
   confirmNotificationBotLink,
+  startNotificationBotLink,
+  loadNotificationBot,
   getNotificationBotStatus,
   handleNotificationBotWebhook,
   handleManagedBotWebhook,
@@ -77,7 +83,7 @@ import {
 } from "../../src/modules/channels/connections";
 import { channelBotCopy } from "../../src/modules/channels/copy";
 import { updateCashOnDeliverySettings, updateManualWalletSettings } from "../../src/modules/payments";
-import { enqueueMerchantEventTx } from "../../src/modules/notifications";
+import { dispatchBuyerIntentById, enqueueMerchantEventTx } from "../../src/modules/notifications";
 import { canDownloadDiscoveryPaymentProof } from "../../src/modules/channels/staging-telegram-transport";
 import { scheduleStagingOrderPlacedAlert } from "../../src/modules/channels/staging-order-alerts";
 import { closeDatabase } from "../../src/db/client";
@@ -1621,9 +1627,15 @@ test("does not replace an existing external bot webhook", async () => {
 async function checkoutTenant(
   admin: Principal,
   provider: FixtureProvider,
-  input: { priceMinor?: number; onHand?: number; wallet?: boolean } = {},
+  input: {
+    priceMinor?: number;
+    onHand?: number;
+    wallet?: boolean;
+    channel?: { suffix: string; token: string; bot: TelegramBotIdentity };
+  } = {},
 ) {
-  const tenant = await activeTenant(admin, "A", TOKEN_A, BOT_A, provider);
+  const channel = input.channel ?? { suffix: "A", token: TOKEN_A, bot: BOT_A };
+  const tenant = await activeTenant(admin, channel.suffix, channel.token, channel.bot, provider);
   if (input.wallet) {
     await updateManualWalletSettings(db, tenant.merchant, {
       storeId: tenant.storeId,
@@ -2638,6 +2650,69 @@ test("paginates Compact My Orders and preserves the page while viewing and refre
   expect(empty.keyboard.flat().some(({ callbackData }) => callbackData?.startsWith("od:"))).toBe(false);
 });
 
+test("isolates the same buyer and update IDs across three independent storefronts", async () => {
+  const admin = await adminPrincipal();
+  const tokenC = "10003:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+  const botC: TelegramBotIdentity = { id: "900003", username: "nokmel_store_c_bot" };
+  const channels = [
+    { suffix: "A", token: TOKEN_A, bot: BOT_A },
+    { suffix: "B", token: TOKEN_B, bot: BOT_B },
+    { suffix: "C", token: tokenC, bot: botC },
+  ];
+  const provider = new FixtureProvider(new Map(channels.map(({ token, bot }) => [token, bot])));
+  const from = "500001";
+  const reviews = [];
+  for (const [index, channel] of channels.entries()) {
+    const priceMinor = 12_500 + index * 1_000;
+    const tenant = await checkoutTenant(admin, provider, { channel, priceMinor });
+    const checkout = await checkoutToReview(tenant, provider, from);
+    const { buyer, session } = await buyerSession(tenant.connectionId, from);
+    expect(buyer).toMatchObject({
+      id: checkout.buyerId, storeId: tenant.storeId, providerBotId: channel.bot.id, providerUserId: from,
+    });
+    expect(session).toMatchObject({ storeId: tenant.storeId, connectionId: tenant.connectionId });
+    const cart = await getBuyerCart(db, { storeId: tenant.storeId, buyerId: buyer.id });
+    expect(cart.items).toHaveLength(1);
+    expect(cart.cart?.storeId).toBe(tenant.storeId);
+    expect(cart.subtotalMinor).toBe(priceMinor);
+    reviews.push({ tenant, checkout, priceMinor });
+  }
+  expect(new Set(reviews.map(({ checkout }) => checkout.buyerId)).size).toBe(3);
+  const updateId = nextUpdateId();
+  for (const [index, { tenant, checkout }] of reviews.entries()) {
+    const raw = callbackQuery({
+      updateId, from, messageId: checkout.reviewMessageId, data: checkout.confirmData,
+    });
+    await expect(webhook(tenant.connectionId, reviews[(index + 1) % reviews.length]!.tenant.secret, raw, provider))
+      .rejects.toMatchObject({ code: "webhook_unauthorized" });
+    expect(await db.select().from(orders)).toHaveLength(index);
+    expect(await db.select().from(channelUpdates).where(eq(channelUpdates.updateId, updateId))).toHaveLength(index);
+    expect(await webhook(tenant.connectionId, tenant.secret, raw, provider)).toBe("processed");
+    expect(await webhook(tenant.connectionId, tenant.secret, raw, provider)).toBe("duplicate");
+  }
+
+  const placed = await db.select().from(orders);
+  expect(placed).toHaveLength(3);
+  expect(await db.select().from(inventoryReservations)).toHaveLength(3);
+  expect(await db.select().from(notificationIntents)).toHaveLength(3);
+  expect(await db.select().from(channelUpdates).where(eq(channelUpdates.updateId, updateId))).toHaveLength(3);
+  for (const { tenant, checkout, priceMinor } of reviews) {
+    const order = placed.find((row) => row.storeId === tenant.storeId);
+    expect(order).toMatchObject({ buyerId: checkout.buyerId, totalMinor: priceMinor + 2_500 });
+    expect(await getBuyerOrder(db, { storeId: tenant.storeId, buyerId: checkout.buyerId }, order!.id))
+      .not.toBeNull();
+    const [intent] = await db.select().from(notificationIntents)
+      .where(eq(notificationIntents.orderId, order!.id));
+    expect(intent).toMatchObject({ storeId: tenant.storeId, status: "sent" });
+    for (const other of reviews) {
+      if (other.tenant.storeId === tenant.storeId) continue;
+      expect(await getBuyerOrder(db, {
+        storeId: other.tenant.storeId, buyerId: other.checkout.buyerId,
+      }, order!.id)).toBeNull();
+    }
+  }
+});
+
 test("places one COD order from Telegram with a durable receipt, replay and Home", async () => {
   const admin = await adminPrincipal();
   const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
@@ -2860,6 +2935,38 @@ test.each(["provider_rejected", "ambiguous"] as const)(
   expect(orderMessages(provider, "500001", committed.orderNumber)).toHaveLength(failure === "ambiguous" ? 0 : 1);
 });
 
+
+test("a pending receipt retry fails closed after the storefront bot identity changes", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const checkout = await checkoutToReview(tenant, provider, "500001");
+  provider.queueFailure("sendMessage", "provider_rejected");
+  const raw = callbackQuery({
+    updateId: nextUpdateId(), from: "500001",
+    messageId: checkout.reviewMessageId, data: checkout.confirmData,
+  });
+  expect(await webhook(tenant.connectionId, tenant.secret, raw, provider)).toBe("retry");
+  const [order] = await db.select().from(orders).where(eq(orders.storeId, tenant.storeId));
+  const [intent] = await db.select().from(notificationIntents).where(eq(notificationIntents.orderId, order.id));
+  expect(intent).toMatchObject({ status: "failed", buyerId: checkout.buyerId });
+  expect(intent.nextAttemptAt).not.toBeNull();
+
+  // Model an account replacement between the definite failure and the retry.
+  // Retain the original buyer and its receipt; only change the provider identity.
+  await db.update(channelConnections).set({ providerBotId: BOT_B.id })
+    .where(eq(channelConnections.id, tenant.connectionId));
+  const before = provider.calls("sendMessage").length;
+  expect(await dispatchBuyerIntentById(db, {
+    intentId: intent.id,
+    transport: createNotificationTransport(db, { provider, appOrigin: ORIGIN }),
+    now: new Date(intent.nextAttemptAt!.getTime() + 1_000),
+  })).toBe("terminal");
+  expect(provider.calls("sendMessage")).toHaveLength(before);
+  const [after] = await db.select().from(notificationIntents).where(eq(notificationIntents.id, intent.id));
+  expect(after).toMatchObject({ status: "failed", lastErrorCode: "channel_buyer_missing", nextAttemptAt: null });
+  expect(await db.select().from(orders).where(eq(orders.storeId, tenant.storeId))).toEqual([order]);
+});
 
 test("disabling cash on delivery invalidates an open COD review and lets the buyer switch to Vodafone Cash", async () => {
   const admin = await adminPrincipal();
@@ -3895,4 +4002,264 @@ test.each(["relay", "discovery", "production"])("managed %s actual COD checkout 
   expect(await send(confirmRaw)).toBe("duplicate");
   expect(queued).toHaveLength(discovery ? 2 : 1);
   expect(sentCount()).toBe(initial + 1);
+});
+
+test("buyer routes require the same connection, bot and a private numeric chat", () => {
+  const row = { connectionId: randomUUID(), providerBotId: BOT_A.id, providerUserId: "500001" };
+  expect(telegramBuyerChatId(row, row.connectionId, BOT_A.id)).toBe("500001");
+  expect(telegramBuyerChatId(row, randomUUID(), BOT_A.id)).toBeNull();
+  expect(telegramBuyerChatId(row, row.connectionId, BOT_B.id)).toBeNull();
+  for (const providerUserId of ["", "0", "-100123", "buyer", "1.2"]) {
+    expect(telegramBuyerChatId({ ...row, providerUserId }, row.connectionId, BOT_A.id)).toBeNull();
+  }
+});
+
+test("receipt delivery cannot substitute another buyer, store or replacement storefront", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A], [TOKEN_B, BOT_B]]));
+  const tenant = await checkoutTenant(admin, provider);
+  const other = await activeTenant(admin, "B", TOKEN_B, BOT_B, provider);
+  const from = "500001";
+  const checkout = await checkoutToReview(tenant, provider, from);
+  await sendText(other, provider, from, "/start");
+  await sendText(tenant, provider, "500002", "/start");
+  const foreign = await buyerSession(other.connectionId, from);
+  const neighbor = await buyerSession(tenant.connectionId, "500002");
+  provider.queueFailure("sendMessage", "provider_rejected");
+  expect(await webhook(tenant.connectionId, tenant.secret, callbackQuery({
+    updateId: nextUpdateId(), from, messageId: checkout.reviewMessageId, data: checkout.confirmData,
+  }), provider)).toBe("retry");
+  const [intent] = await db.select().from(notificationIntents)
+    .where(eq(notificationIntents.buyerId, checkout.buyerId));
+  expect(intent.status).toBe("failed");
+  const transport = notificationTransport.createNotificationTransport(db, { provider, appOrigin: ORIGIN });
+  const before = provider.calls("sendMessage").length;
+  for (const wrong of [
+    { ...intent, buyerId: neighbor.buyer.id },
+    { ...intent, storeId: other.storeId, buyerId: foreign.buyer.id },
+  ]) {
+    expect(await transport.deliverBuyer({ intent: wrong })).toEqual({
+      outcome: "terminal", errorCode: "order_missing",
+    });
+  }
+  await db.update(channelConnections).set({ providerBotId: "900003" })
+    .where(eq(channelConnections.id, tenant.connectionId));
+  expect(await transport.deliverBuyer({ intent })).toEqual({
+    outcome: "terminal", errorCode: "channel_buyer_missing",
+  });
+  expect(provider.calls("sendMessage")).toHaveLength(before);
+});
+
+
+// M02-B: real Telegram fixture ingress shares the existing commerce database
+// with a second, process-local channel. No new runtime provider is registered.
+type MockAction = Parameters<SecondChannelFixture["receive"]>[1]["action"];
+const MOCK_BUYER = "500001";
+
+function mockBuyer(channel: SecondChannelFixture, accountId: string, storeId: string, buyerKey = MOCK_BUYER) {
+  const secret = channel.connect(accountId, storeId);
+  return {
+    accountId, secret, buyerKey,
+    actor: channel.actor(accountId, secret, buyerKey),
+    send: (action: MockAction, eventId: string = randomUUID()) =>
+      channel.receive(secret, { accountId, eventId, buyerKey, action }),
+  };
+}
+
+async function mockReview(buyer: ReturnType<typeof mockBuyer>, tenant: Awaited<ReturnType<typeof checkoutTenant>>) {
+  await buyer.send({ kind: "add", productId: tenant.product.id });
+  await buyer.send({ kind: "field", field: "customerName", value: "Buyer One" });
+  await buyer.send({ kind: "field", field: "customerPhone", value: "+201000000001" });
+  await buyer.send({ kind: "field", field: "addressText", value: "12 Nile Street, Cairo" });
+  await buyer.send({ kind: "zone", zoneId: tenant.zone.id });
+  await buyer.send({ kind: "cod" });
+  const review = await buyer.send({ kind: "quote" });
+  if (review.kind !== "quote") throw new Error("Expected a quote.");
+  return review.value;
+}
+
+async function mockReceipt(orderId: string) {
+  const [intent] = await db.select().from(notificationIntents).where(eq(notificationIntents.orderId, orderId));
+  if (!intent) throw new Error("Expected a buyer intent.");
+  return intent;
+}
+
+test("M02-B: a second channel shares commerce but isolates three stores, carts, replay and receipt routes", async () => {
+  const admin = await adminPrincipal();
+  const third = { suffix: "C", token: "10003:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", bot: { id: "900003", username: "nokmel_store_c_bot" } };
+  const merchantToken = "10004:DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
+  const provider = new FixtureProvider(new Map([
+    [TOKEN_A, BOT_A], [TOKEN_B, BOT_B], [third.token, third.bot],
+    [merchantToken, { id: "900004", username: "nokmel_merchant_m02_bot" }],
+  ]));
+  const a = await checkoutTenant(admin, provider, { onHand: 5 });
+  const b = await checkoutTenant(admin, provider, { channel: { suffix: "B", token: TOKEN_B, bot: BOT_B }, priceMinor: 14_000, onHand: 5 });
+  const c = await checkoutTenant(admin, provider, { channel: third, priceMinor: 16_000, onHand: 5 });
+
+  // Use the existing merchant-bot linking flow against the local Telegram
+  // fixture, not a live integration. Its event must still enqueue once.
+  const linked = await startNotificationBotLink(db, a.merchant, {
+    storeId: a.storeId, botToken: merchantToken, operationKey: randomUUID(), appOrigin: ORIGIN, provider,
+  });
+  const bot = await loadNotificationBot(db, a.storeId);
+  if (!bot || !linked.deepLink) throw new Error("Expected merchant notification fixture.");
+  const proof = new URL(linked.deepLink).searchParams.get("start");
+  expect(proof).toBeTruthy();
+  await handleNotificationBotWebhook(db, {
+    botId: bot.id, secretHeader: notificationBotWebhookSecret(bot), provider,
+    rawBody: privateMessage({ updateId: nextUpdateId(), from: "700001", text: "/start " + proof }),
+  });
+  await confirmNotificationBotLink(db, a.merchant, {
+    storeId: a.storeId, botId: bot.id, attemptId: linked.attemptId, operationKey: randomUUID(),
+  });
+  expect((await testNotificationBot(db, a.merchant, {
+    storeId: a.storeId, operationKey: randomUUID(), provider,
+  })).status).toBe("sent");
+
+  const channel = new SecondChannelFixture(db);
+  const buyers = [mockBuyer(channel, "mock:page/a", a.storeId), mockBuyer(channel, "mock:page/b", b.storeId), mockBuyer(channel, "mock:page/c", c.storeId)];
+  const [second, foreign, thirdBuyer] = buyers;
+  expect(new Set(buyers.map(({ actor }) => actor.buyerId)).size).toBe(3);
+
+  await expect(channel.receive(foreign.secret, {
+    accountId: second.accountId, buyerKey: MOCK_BUYER, eventId: "opaque:event/1", action: { kind: "catalog" },
+  })).rejects.toThrow("fixture_event_unauthorized");
+  expect(await db.select().from(orders)).toHaveLength(0);
+  for (const [index, tenant] of [a, b, c].entries()) {
+    const view = await buyers[index]!.send({ kind: "catalog" }, "opaque:event/1");
+    expect(view).toMatchObject({ kind: "catalog", value: { items: [{ id: tenant.product.id }] } });
+  }
+  await expect(foreign.send({ kind: "add", productId: a.product.id })).rejects.toMatchObject({ code: "cart_unavailable" });
+
+  // Same external key, same store, genuinely different identities: the
+  // Telegram one comes from authenticated fixture webhook processing.
+  const telegram = await checkoutToReview(a, provider, MOCK_BUYER);
+  expect(telegram.buyerId).not.toBe(second.actor.buyerId);
+  const quote = await mockReview(second, a);
+  expect(quote).toMatchObject({ buyerId: second.actor.buyerId, storeId: a.storeId, totalMinor: 15_000 });
+  const tgCart = await getBuyerCart(db, { storeId: a.storeId, buyerId: telegram.buyerId });
+  const otherCart = await getBuyerCart(db, second.actor);
+  expect(tgCart.cart?.id).not.toBe(otherCart.cart?.id);
+  expect(tgCart.items).toHaveLength(1);
+  expect(otherCart.items).toHaveLength(1);
+  const action = { kind: "confirm", checkoutKey: quote.checkoutKey, expectedVersion: quote.version } as const;
+  await expect(foreign.send(action)).rejects.toMatchObject({ code: "not_found" });
+  const telegramSends = provider.calls("sendMessage").length;
+  const results = await Promise.all([second.send(action, "opaque:confirm/1"), second.send(action, "opaque:confirm/1")]);
+  const first = results[0];
+  if (first.kind !== "confirm") throw new Error("Expected a confirmed checkout.");
+  expect(results[1]).toEqual(first);
+  expect(first.value.replayed).toBe(false);
+  expect(await second.send(action, "opaque:confirm/2")).toMatchObject({
+    kind: "confirm", value: { replayed: true, order: { id: first.value.order.id } },
+  });
+  await expect(second.send({ kind: "cart" }, "opaque:confirm/1")).rejects.toThrow("fixture_event_conflict");
+  const order = first.value.order;
+  expect(order).toMatchObject({ storeId: a.storeId, buyerId: second.actor.buyerId, totalMinor: 15_000, paymentMethod: "cod", paymentStatus: "cod_pending", lines: [{ productId: a.product.id, quantity: 1, lineTotalMinor: 12_500 }] });
+  expect(await db.select().from(orders)).toHaveLength(1);
+  expect(await db.select().from(inventoryReservations)).toMatchObject([{ orderId: order.id, quantity: 1, status: "active" }]);
+  expect(await db.select().from(notificationIntents)).toHaveLength(1);
+  expect(await db.select().from(notificationEvents).where(eq(notificationEvents.dedupeKey, "order.placed:" + order.id))).toMatchObject([{ storeId: a.storeId, aggregateId: order.id, status: "pending" }]);
+
+  for (const buyer of [foreign, thirdBuyer]) {
+    expect(await buyer.send({ kind: "order", orderId: order.id })).toEqual({ kind: "order", value: null });
+  }
+  expect(await getBuyerOrder(db, { storeId: a.storeId, buyerId: telegram.buyerId }, order.id)).toBeNull();
+  expect(await second.send({ kind: "order", orderId: order.id })).toMatchObject({ kind: "order", value: { id: order.id } });
+  const intent = await mockReceipt(order.id);
+  expect(await dispatchBuyerIntentById(db, { intentId: intent.id, transport: channel.transport, now: new Date() })).toBe("sent");
+  expect(await dispatchBuyerIntentById(db, { intentId: intent.id, transport: channel.transport, now: new Date() })).toBe("skipped");
+  expect(channel.deliveries).toMatchObject([{ accountId: second.accountId, buyerKey: MOCK_BUYER, orderId: order.id, messageRef: expect.stringMatching(/^mock-message:/) }]);
+  expect(await mockReceipt(order.id)).toMatchObject({ status: "sent", deliveryMessageId: null });
+  expect(provider.calls("sendMessage")).toHaveLength(telegramSends);
+
+  // The existing Telegram flow still places and routes its own order.
+  expect(await webhook(a.connectionId, a.secret, callbackQuery({
+    updateId: nextUpdateId(), from: MOCK_BUYER, messageId: telegram.reviewMessageId, data: telegram.confirmData,
+  }), provider)).toBe("processed");
+  const [telegramOrder] = await db.select().from(orders).where(eq(orders.buyerId, telegram.buyerId));
+  expect(telegramOrder).toBeTruthy();
+  expect(await mockReceipt(telegramOrder.id)).toMatchObject({ status: "sent", deliveryMessageId: expect.any(Number) });
+  expect(channel.deliveries).toHaveLength(1);
+});
+
+test("M02-B: concurrent Telegram and simulated checkout compete for one physical unit", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { onHand: 1 });
+  const telegram = await checkoutToReview(tenant, provider, MOCK_BUYER);
+  const channel = new SecondChannelFixture(db);
+  const second = mockBuyer(channel, "mock:race", tenant.storeId);
+  const quote = await mockReview(second, tenant);
+  const [tg, simulated] = await Promise.allSettled([
+    webhook(tenant.connectionId, tenant.secret, callbackQuery({
+      updateId: nextUpdateId(), from: MOCK_BUYER, messageId: telegram.reviewMessageId, data: telegram.confirmData,
+    }), provider),
+    second.send({ kind: "confirm", checkoutKey: quote.checkoutKey, expectedVersion: quote.version }),
+  ]);
+  expect(tg).toMatchObject({ status: "fulfilled", value: "processed" });
+  const placed = await db.select().from(orders);
+  expect(placed).toHaveLength(1);
+  expect(await db.select().from(inventoryReservations)).toMatchObject([{ orderId: placed[0]!.id, quantity: 1, status: "active" }]);
+  expect(await db.select().from(notificationIntents)).toHaveLength(1);
+  if (simulated.status === "rejected") {
+    expect(simulated.reason).toMatchObject({ code: "out_of_stock" });
+    expect(placed[0]!.buyerId).toBe(telegram.buyerId);
+  } else {
+    expect(simulated.value).toMatchObject({ kind: "confirm", value: { order: { id: placed[0]!.id } } });
+    expect(placed[0]!.buyerId).toBe(second.actor.buyerId);
+  }
+});
+
+test("M02-B: second-channel stale checkout and paused intake use the existing policies", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+  const channel = new SecondChannelFixture(db);
+  const second = mockBuyer(channel, "mock:policy", tenant.storeId);
+  const quote = await mockReview(second, tenant);
+  await second.send({ kind: "quantity", skuId: tenant.product.skuId, quantity: 2 });
+  await expect(second.send({ kind: "confirm", checkoutKey: quote.checkoutKey, expectedVersion: quote.version }))
+    .rejects.toMatchObject({ code: "checkout_stale" });
+  const fresh = await second.send({ kind: "quote" });
+  if (fresh.kind !== "quote") throw new Error("Expected a fresh quote.");
+  await changeStoreControl(db, admin, {
+    storeId: tenant.storeId, command: "pause", expectedRevision: 0, operationKey: randomUUID(),
+  });
+  await expect(second.send({ kind: "confirm", checkoutKey: fresh.value.checkoutKey, expectedVersion: fresh.value.version }))
+    .rejects.toMatchObject({ code: "store_orders_paused" });
+  expect(await db.select().from(orders)).toHaveLength(0);
+  expect(await db.select().from(inventoryReservations)).toHaveLength(0);
+  expect(await db.select().from(notificationIntents)).toHaveLength(0);
+});
+
+test("M02-B: revoked second-channel routes do not fall back and ambiguous sends are not retried", async () => {
+  const admin = await adminPrincipal();
+  const provider = new FixtureProvider(new Map([[TOKEN_A, BOT_A]]));
+  const tenant = await checkoutTenant(admin, provider, { onHand: 5 });
+  const channel = new SecondChannelFixture(db);
+  const first = mockBuyer(channel, "mock:original", tenant.storeId);
+  const quote = await mockReview(first, tenant);
+  const result = await first.send({ kind: "confirm", checkoutKey: quote.checkoutKey, expectedVersion: quote.version });
+  if (result.kind !== "confirm") throw new Error("Expected a confirmed order.");
+  const original = await mockReceipt(result.value.order.id);
+  channel.revoke(first.accountId);
+  const replacement = mockBuyer(channel, "mock:replacement", tenant.storeId);
+  expect(replacement.actor.buyerId).not.toBe(first.actor.buyerId);
+  await expect(first.send({ kind: "cart" })).rejects.toThrow("fixture_event_unauthorized");
+  const telegramSends = provider.calls("sendMessage").length;
+  expect(await dispatchBuyerIntentById(db, { intentId: original.id, transport: channel.transport, now: new Date() })).toBe("terminal");
+  expect(channel.deliveries).toHaveLength(0);
+  expect(await mockReceipt(result.value.order.id)).toMatchObject({ status: "failed", lastErrorCode: "fixture_route_unavailable", nextAttemptAt: null });
+
+  const secondQuote = await mockReview(replacement, tenant);
+  const confirmed = await replacement.send({ kind: "confirm", checkoutKey: secondQuote.checkoutKey, expectedVersion: secondQuote.version });
+  if (confirmed.kind !== "confirm") throw new Error("Expected a confirmed replacement order.");
+  const pending = await mockReceipt(confirmed.value.order.id);
+  channel.ambiguousNext = true;
+  expect(await dispatchBuyerIntentById(db, { intentId: pending.id, transport: channel.transport, now: new Date() })).toBe("unknown");
+  expect(await dispatchBuyerIntentById(db, { intentId: pending.id, transport: channel.transport, now: new Date(Date.now() + 86_400_000) })).toBe("skipped");
+  expect(await mockReceipt(confirmed.value.order.id)).toMatchObject({ status: "unknown", nextAttemptAt: null });
+  expect(channel.deliveries).toMatchObject([{ accountId: replacement.accountId, orderId: confirmed.value.order.id }]);
+  expect(provider.calls("sendMessage")).toHaveLength(telegramSends);
 });

@@ -87,3 +87,13 @@ export function ordersCursorStackOf(session: ChannelBuyerSession): string[] {
   return session.ordersCursorStack
     .filter((value): value is string => typeof value === "string");
 }
+
+/** Callers resolve both records in the same store before matching the Telegram endpoint. */
+export function telegramBuyerChatId(
+  buyer: Pick<ChannelBuyer, "connectionId" | "providerBotId" | "providerUserId"> | null,
+  connectionId: string,
+  providerBotId: string,
+): string | null {
+  if (!buyer || buyer.connectionId !== connectionId || buyer.providerBotId !== providerBotId) return null;
+  return /^[1-9]\d{0,19}$/.test(buyer.providerUserId) ? buyer.providerUserId : null;
+}

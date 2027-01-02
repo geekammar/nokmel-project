@@ -1,6 +1,6 @@
 # Current architecture
 
-Reviewed against main at 122da82 after PR #81. Nokmel is a TypeScript/Next.js modular monolith backed by PostgreSQL and Drizzle. Telegram ingress forwarding is supporting infrastructure.
+Nokmel is a TypeScript/Next.js modular monolith backed by PostgreSQL and Drizzle. Telegram ingress forwarding is supporting infrastructure.
 
 | Area | Entry and responsibility |
 |---|---|
@@ -11,9 +11,21 @@ Reviewed against main at 122da82 after PR #81. Nokmel is a TypeScript/Next.js mo
 | Conversations | src/modules/conversations owns persistent scoped threads and jobs. src/modules/channels/conversations owns Telegram pairing, reply anchors and relay. |
 | Merchant discovery | src/modules/merchant-discovery owns Founder-only prospect profiles, directory and attention projections, journey evidence, value observations, notes and commercial evidence. Adapters live under src/app/api/admin/merchants; pages under /[locale]/admin/merchants. Discovery never creates stores, memberships or invitations. |
 | Delivery | src/modules/notifications owns operational intents. Conversation jobs are separate and share the scheduler boundary. |
-| Data | src/db/schema.ts and drizzle define the schema. The repository journal reaches 0041. |
+| Data | src/db/schema.ts and drizzle define the schema. The repository journal reaches 0044. This does not establish the migration level of a live database. |
 
 Commerce modules stay independent of Telegram and UI. Verify store membership and ownership on scoped operations. Separate webhook deduplication from business operation idempotency. Recalculate checkout totals on the server, preserve order snapshots, and keep payment separate from fulfillment. Persist delivery intent with the transaction and send outside it. Preserve unknown delivery as a distinct outcome. Checkout step, required buyer fields, zone selection, quantity limits, inventory tracking and payment availability are resolved once in `src/modules/checkout/sales-policy.ts`; quote pricing and confirmation share that policy while store and payment settings remain the sources of zones, fees and methods. Delivery keeps its contact phone, address and zone requirements while the customer name is independently required, optional or hidden; the manual-transfer recipient details stay separate. Quotes and orders pin the store's tracking mode; fulfillment and cancellation follow that snapshot rather than the current store setting.
+
+### Channel boundary and multi-channel readiness
+
+The buyer-facing channel layer resolves an internal `buyerId` scoped to a `storeId`. For Telegram, the underlying buyer is bound to a connection, provider bot and provider user. The same external user or event ID may occur on different store bots. Commerce receives the trusted internal actor and enforces resource ownership; `assertBuyerActor` only validates UUID shape. Webhook authentication and channel-specific event deduplication stay in the adapter. A provider identity, username or caller-supplied store ID alone cannot authorize commerce.
+
+Checkout and orders share the same catalog, pricing, stock and payment policies across entry points. Cart additions reuse the locked cart and its item lookup within one transaction. Repeating an add preserves an existing quantity. Confirmation retains its checkout-key lock and sorted product, SKU and inventory locks. Order, reservation and receipt intent commit atomically.
+
+Buyer receipts, wallet instructions and digital deliveries resolve the original order by store and internal buyer, then resolve the Telegram connection, buyer and display settings in one final scoped read. Conversation delivery checks its persisted route and activation stamp. Both use the same private Telegram chat identity check. Merchant delivery uses its separate consented notification route. Never switch a buyer's pending message to another buyer, bot or channel. Do not automatically retry ambiguous external sends. A final database read cannot make the external provider call atomic with bot replacement.
+
+Telegram is still the only supported provider in the connection model. Telegram event IDs, UI state and conversation bindings remain provider-specific. For a second channel, establish a verified account/event boundary and a distinct buyer namespace first. Reuse existing commerce use cases. Add provider-specific persistence and original-source routing only where the new provider needs them. Do not merge identities by phone or username, add an omnichannel inbox, or introduce a new service by default. The initial pilot is three invited merchants, each with one store; additional providers need their own scope and acceptance.
+
+For performance reproduction, use the isolated PostgreSQL benchmark in `tests/performance/commerce-baseline.test.ts` (manual command `pnpm exec vitest run tests/performance/commerce-baseline.test.ts`, with a disposable loopback TEST_DATABASE_URL). The path-filtered Commerce Performance Baseline workflow uploads structured evidence. It records per-operation p50/p95 and Drizzle call counts on synthetic stores. It excludes Telegram, remote database latency and same-store contention. Do not treat it as a production latency guarantee. Compare the same workload before changing locking or adding infrastructure.
 
 Starter currently permits one active store membership per merchant account across roles. Founder invitation issuance returns an explicit limit error when a different active membership already exists; redemption enforces the same rule under the existing normalized-email transaction lock. Suspended/draft stores count while revoked memberships do not. No existing membership or store is deleted or silently reassigned: legacy multi-store accounts retain the chooser and switcher until individually resolved, and new accounts cannot acquire a second active membership through invitations. The default merchant app entry redirects directly to the single authorized store, including installed PWA launches. Multi-store and billing are future product work, not enabled by this rule.
 

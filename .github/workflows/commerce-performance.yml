@@ -1,0 +1,45 @@
+name: Commerce Performance Baseline
+on:
+  pull_request:
+    paths:
+      - tests/performance/**
+      - .github/workflows/commerce-performance.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  commerce-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: nokmel_ci
+          POSTGRES_PASSWORD: nokmel_ci
+          POSTGRES_DB: nokmel_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nokmel_ci -d nokmel_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://nokmel_ci:nokmel_ci@127.0.0.1:5432/nokmel_ci
+      NOKMEL_PERF_OUTPUT: commerce-baseline.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Benchmark disposable commerce operations
+        run: pnpm exec vitest run tests/performance/commerce-baseline.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: commerce-baseline
+          path: commerce-baseline.json
+          if-no-files-found: error
+          retention-days: 7
