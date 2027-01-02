@@ -86,7 +86,9 @@ export function stagingManagedEnrollment() {
       e.NOKMEL_STAGING_MANAGED_BOTS_ENABLED !== "true" || blocksTelegramDuringStagingSimulation() ||
       !e.RENDER_SERVICE_ID || !/^srv-[a-z0-9]+$/.test(e.RENDER_SERVICE_ID) ||
       e.RENDER_SERVICE_ID !== e.NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID ||
-      !/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(e.APP_ORIGIN ?? "") ||
+      // Discovery already checks the exact service and canonical origin in stagingTelegramIngressMode.
+      (!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(e.APP_ORIGIN ?? "") &&
+        (mode !== "discovery" || e.TELEGRAM_MANAGED_BOTS_ENABLED !== "true")) ||
       !origin || !/^https:\/\/[a-z0-9.-]+$/.test(origin) ||
       (mode === "relay" ? (origin === e.APP_ORIGIN || !edgeSecret || !/^[A-Za-z0-9_-]{43,86}$/.test(edgeSecret)) : origin !== e.APP_ORIGIN) ||
       (mode !== "discovery" && (!ownerTelegramId || !telegramId.test(ownerTelegramId) ||
