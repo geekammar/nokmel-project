@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { evaluateStagingAccess } from "../../src/http/staging-access";
+import { stagingManagedEnrollment, acceptsStagingTelegramDirectCandidate } from "../../src/shared/staging-managed";
 import { proxy } from "../../src/proxy";
 
 const username = "prelaunch";
@@ -415,4 +416,35 @@ test("the exact custom Stage domain is app-auth only on the pinned Stage service
   vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", "srv-dcj6akuc6qcc73af6skg");
   vi.stubEnv("APP_ORIGIN", "https://staging.nokmel.tech.evil.example");
   expect(evaluateStagingAccess("/ar/login", null, "https").allowed).toBe(false);
+});
+
+test("Discovery accepts the canonical Stage domain only with matching service, callback and manager proof", () => {
+  configureStaging();
+  const origin = "https://staging.nokmel.tech";
+  const service = "srv-dcj6akuc6qcc73af6skg";
+  const proof = "s".repeat(43);
+  const path = "/api/channels/managed/telegram/storefront/webhook";
+  vi.stubEnv("APP_ORIGIN", origin);
+  vi.stubEnv("RENDER_SERVICE_ID", service);
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_RENDER_SERVICE_ID", service);
+  vi.stubEnv("NOKMEL_STAGING_BROWSER_ACCESS", "app-auth");
+  vi.stubEnv("NOKMEL_STAGING_TELEGRAM_INGRESS_MODE", "discovery");
+  vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_ENABLED", "true");
+  vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_SERVICE_ID", service);
+  vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN", origin);
+  vi.stubEnv("TELEGRAM_MANAGED_BOTS_ENABLED", "true");
+  vi.stubEnv("NOKMEL_STAGING_STOREFRONT_MANAGER_WEBHOOK_SECRET", proof);
+  vi.stubEnv("NOKMEL_STAGING_MERCHANT_MANAGER_WEBHOOK_SECRET", "m".repeat(43));
+  expect(stagingManagedEnrollment()).toMatchObject({ mode: "discovery", origin });
+  expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", proof)).toBe(true);
+  expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", "m".repeat(43))).toBe(false);
+  expect(acceptsStagingTelegramDirectCandidate(path, "POST", "", null)).toBe(false);
+  vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN", "https://app.nokmel.tech");
+  expect(stagingManagedEnrollment()).toBeNull();
+  vi.stubEnv("APP_ORIGIN", "https://app.nokmel.tech");
+  expect(stagingManagedEnrollment()).toBeNull();
+  vi.stubEnv("APP_ORIGIN", origin);
+  vi.stubEnv("NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN", origin);
+  vi.stubEnv("RENDER_SERVICE_ID", "srv-other");
+  expect(stagingManagedEnrollment()).toBeNull();
 });
