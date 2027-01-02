@@ -118,7 +118,8 @@ export function stagingManagerDiagnosticsConfig() {
   if (!mode) return invalid();
   const appOrigin = assertAppOrigin(env.APP_ORIGIN);
   const origin = assertAppOrigin(env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN);
-  if (appOrigin !== env.APP_ORIGIN || appOrigin !== stageOrigin ||
+  if (appOrigin !== env.APP_ORIGIN ||
+      (appOrigin !== stageOrigin && (mode !== "discovery" || !stagingManagedEnrollment())) ||
       origin !== env.NOKMEL_STAGING_MANAGED_BOTS_WEBHOOK_ORIGIN ||
       !origin.startsWith("https://") || (mode === "relay" ? origin === appOrigin : origin !== appOrigin)) return invalid();
 
