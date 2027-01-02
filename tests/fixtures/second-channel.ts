@@ -24,16 +24,16 @@ type Event = { accountId: string; eventId: string; buyerKey: string; action: Act
 
 async function execute(db: Database, actor: BuyerActor, action: Action) {
   switch (action.kind) {
-    case "catalog": return { kind: action.kind, value: await getBuyerCatalog(db, actor.storeId, { locale: "en" }) };
-    case "add": return { kind: action.kind, value: await addProductToCart(db, actor, { productId: action.productId }) };
-    case "quantity": return { kind: action.kind, value: await setCartItemQuantity(db, actor, action) };
-    case "cart": return { kind: action.kind, value: await getBuyerCart(db, actor) };
-    case "field": return { kind: action.kind, value: await updateCartField(db, actor, action) };
-    case "zone": return { kind: action.kind, value: await setCartZone(db, actor, action) };
-    case "cod": return { kind: action.kind, value: await setCartPaymentMethod(db, actor, { paymentMethod: "cod" }) };
-    case "quote": return { kind: action.kind, value: await prepareCheckoutQuote(db, actor) };
-    case "confirm": return { kind: action.kind, value: await confirmCheckout(db, actor, action) };
-    case "order": return { kind: action.kind, value: await getBuyerOrder(db, actor, action.orderId) };
+    case "catalog": return { kind: action.kind, value: await getBuyerCatalog(db, actor.storeId, { locale: "en" }) } as const;
+    case "add": return { kind: action.kind, value: await addProductToCart(db, actor, { productId: action.productId }) } as const;
+    case "quantity": return { kind: action.kind, value: await setCartItemQuantity(db, actor, action) } as const;
+    case "cart": return { kind: action.kind, value: await getBuyerCart(db, actor) } as const;
+    case "field": return { kind: action.kind, value: await updateCartField(db, actor, action) } as const;
+    case "zone": return { kind: action.kind, value: await setCartZone(db, actor, action) } as const;
+    case "cod": return { kind: action.kind, value: await setCartPaymentMethod(db, actor, { paymentMethod: "cod" }) } as const;
+    case "quote": return { kind: action.kind, value: await prepareCheckoutQuote(db, actor) } as const;
+    case "confirm": return { kind: action.kind, value: await confirmCheckout(db, actor, action) } as const;
+    case "order": return { kind: action.kind, value: await getBuyerOrder(db, actor, action.orderId) } as const;
   }
 }
 type Result = Awaited<ReturnType<typeof execute>>;
