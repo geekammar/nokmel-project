@@ -21,6 +21,7 @@ export async function settleMerchantTheme(
   colorScheme: "light" | "dark",
 ): Promise<void> {
   await page.emulateMedia({ colorScheme });
+  await page.evaluate(mode => { document.documentElement.dataset.merchantAppearance = mode; }, colorScheme);
   const expectedBody = colorScheme === "dark" ? "rgb(18, 26, 41)" : "rgb(245, 247, 251)";
   await expect(page.locator("body")).toHaveCSS("background-color", expectedBody);
   // Font loading is observable and bounded; never await browser animation or

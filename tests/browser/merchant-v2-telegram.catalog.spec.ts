@@ -352,6 +352,7 @@ test("M73–M82 R1: Live Hub sync, In-Sheet recovery (A–G), M77 safety, M82 ta
   }
 
   // Dynamic System Theme switch test
+  await page.evaluate(() => localStorage.setItem("nokmel-merchant-appearance", "system"));
   await page.goto(`/en/app/stores/${storeId}/settings/telegram`);
   await waitForHydratedTelegram(page);
   await page.evaluate(() => document.documentElement.removeAttribute("data-merchant-appearance"));

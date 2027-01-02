@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { postJson, ApiClientError } from "@/ui/api";
 import { DELIVERY_FILE_MAX_BYTES, DELIVERY_MESSAGE_MAX_LENGTH, DELIVERY_URL_MAX_LENGTH, type ProductDeliverySettings } from "@/shared/product-delivery";
@@ -28,7 +28,8 @@ const copy = {
   },
 };
 
-export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf, disabled }: {
+export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf, disabled, completing = false }: {
+  completing?: boolean;
   initial: ProductDeliverySettings; storeId: string; productId: string; locale: "ar" | "en"; csrf: string; disabled: boolean;
 }) {
   const c = copy[locale];
@@ -44,10 +45,33 @@ export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf,
   const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const [reloadRequired, setReloadRequired] = useState(false);
 
+  const section = useRef<HTMLDetailsElement>(null);
+  const messageField = useRef<HTMLTextAreaElement>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const node = section.current;
+    if (!node) return;
+    const show = () => {
+      node.open = true;
+      setMissing(!messageField.current?.value.trim());
+      requestAnimationFrame(() => {
+        messageField.current?.focus();
+        node.scrollIntoView({ block: "center" });
+      });
+    };
+    node.addEventListener("delivery-required", show);
+    return () => node.removeEventListener("delivery-required", show);
+  }, []);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || disabled || reloadRequired) return;
     setFeedback(null);
+    if (enabled && !message.trim()) {
+      setMissing(true);
+      messageField.current?.focus();
+      return;
+    }
     if (enabled && file && (file.size > DELIVERY_FILE_MAX_BYTES || !file.name.toLowerCase().endsWith(".pdf"))) {
       setFeedback({ text: c.invalid, error: true });
       return;
@@ -88,8 +112,11 @@ export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf,
 
   return (
     <MerchantCard>
-      <form className={styles.compactStack} onSubmit={submit}>
-        <h2>{c.title}</h2>
+      <details className={styles.delivery} id="delivery" ref={section} open={completing}>
+        <summary style={{ cursor: "pointer", paddingBlock: 12, fontWeight: 600 }}>
+          {c.title}{enabled && !current.message.trim() ? (locale === "ar" ? " · مطلوب قبل النشر" : " · Required before publishing") : ""}
+        </summary>
+        <form className={styles.compactStack} onSubmit={submit}>
         <fieldset className={styles.fieldsetReset} disabled={busy || disabled || reloadRequired}>
           <div className={styles.compactStack}>
             <select aria-label={c.title} className={styles.fieldControl} value={enabled ? "digital" : "standard"} onChange={(event) => setEnabled(event.target.value === "digital")}>
@@ -99,8 +126,9 @@ export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf,
             {enabled && <>
               <p className={styles.fieldHint}>{c.notice}</p>
               <label className={styles.fieldGroup}>
-                <span className={styles.fieldLabel}>{c.message}</span>
-                <textarea className={styles.fieldControl} required rows={4} maxLength={DELIVERY_MESSAGE_MAX_LENGTH} value={message} onChange={(event) => setMessage(event.target.value)} />
+                <span className={styles.fieldLabel}>{c.message} *</span>
+                <textarea ref={messageField} aria-invalid={missing || undefined} onInvalid={() => setMissing(true)} className={styles.fieldControl} required rows={4} maxLength={DELIVERY_MESSAGE_MAX_LENGTH} value={message} onChange={(event) => { setMessage(event.target.value); setMissing(false); }} />
+                {missing && <span role="alert" className={styles.fieldError}>{locale === "ar" ? "اكتب ما سيصل للطلاب بعد تأكيد الدفع." : "Enter the message buyers receive after payment."}</span>}
               </label>
               <label className={styles.fieldGroup}>
                 <span className={styles.fieldLabel}>{c.url}</span>
@@ -119,7 +147,15 @@ export function ProductDeliveryForm({ initial, storeId, productId, locale, csrf,
           </div>
         </fieldset>
         {feedback && <p role={feedback.error ? "alert" : "status"} className={feedback.error ? styles.fieldError : styles.fieldHint}>{feedback.text}</p>}
-      </form>
+        {feedback && !feedback.error && enabled && (completing || initial.enabled && !initial.message.trim()) && (
+          <button className="button button-secondary" type="button" onClick={() => {
+            const target = document.querySelector<HTMLElement>('[data-merchant-v2="m20-publish-button"]');
+            target?.scrollIntoView({ block: "center" });
+            target?.focus();
+          }}>{locale === "ar" ? "انتقل إلى زر النشر" : "Go to publish button"}</button>
+        )}
+        </form>
+      </details>
     </MerchantCard>
   );
 }

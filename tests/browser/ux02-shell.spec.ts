@@ -286,7 +286,7 @@ test("captures home, products and settings at RTL/LTR viewports", async ({ brows
   }
 });
 
-test("merchant appearance follows the device and keeps overrides inside the merchant app", async ({ page }) => {
+test("merchant appearance defaults to light and keeps overrides inside the merchant app", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.emulateMedia({ colorScheme: "dark" });
   await login(page, "merchant-a@example.test", "en");
@@ -294,7 +294,7 @@ test("merchant appearance follows the device and keeps overrides inside the merc
 
   const body = page.locator("body");
   const account = page.locator('[data-merchant-v2="account-trigger"]');
-  await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
+  await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");
   for (const width of [320, 360, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await expectNoHorizontalScroll(page, width);
@@ -305,6 +305,9 @@ test("merchant appearance follows the device and keeps overrides inside the merc
   await account.focus();
   await account.press("Enter");
   const sheet = page.locator("dialog[open]");
+  await expect(sheet.locator('[data-appearance-choice="light"]')).toHaveAttribute("aria-checked", "true");
+  await sheet.locator('[data-appearance-choice="system"]').click();
+  await expect(body).toHaveCSS("background-color", "rgb(18, 26, 41)");
   await expect(sheet.locator('[data-appearance-choice="system"]')).toHaveAttribute("aria-checked", "true");
   await sheet.locator('[data-appearance-choice="light"]').click();
   await expect(body).toHaveCSS("background-color", "rgb(245, 247, 251)");

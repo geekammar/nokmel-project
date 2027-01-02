@@ -1,5 +1,6 @@
 import "@/ui/merchant-v2/tokens.css";
 import "./merchant-mobile.css";
+import { matchStorefrontPreset } from "@/ui/merchant-v2/settings/storefront-presets";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { database } from "@/db/client";
@@ -30,12 +31,14 @@ export default async function StoreWorkspaceLayout({
   const principal = await optionalPageSession();
 
   let viewer = false;
+  let courses = false;
   let storeName: string | null = null;
   let storeStatus: "draft" | "active" | "suspended" | null = null;
   let stores: Awaited<ReturnType<typeof listStoresForMerchant>> = [];
   if (principal) {
     try {
       const result = await getStoreSettings(database(), principal, storeId);
+      courses = matchStorefrontPreset(result.settings.storefrontLabelOverrides) === "courses";
       storeName =
         locale === "ar"
           ? result.settings.nameAr || result.settings.name
@@ -77,7 +80,7 @@ export default async function StoreWorkspaceLayout({
       accountLabel={copy.header.account}
       switchStoreLabel={copy.header.switchStore}
       closeLabel={locale === "ar" ? "إغلاق" : "Close"}
-      navLabels={copy.nav}
+      navLabels={courses ? { ...copy.nav, products: locale === "ar" ? "الدورات" : "Courses" } : copy.nav}
       navLoadingLabel={merchantReadCopy[locale].loading}
       showConversations={conversationsEnabled(storeId)}
     >

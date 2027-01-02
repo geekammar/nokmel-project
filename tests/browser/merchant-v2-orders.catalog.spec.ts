@@ -376,7 +376,7 @@ test("captures M27–M36 visual matrix, responsive sweep, dynamic system theme, 
       // Clear any forced theme override so document follows system color scheme.
       await page.evaluate(() => {
         document.documentElement.removeAttribute("data-merchant-appearance");
-        try { localStorage.removeItem("nokmel:merchant-appearance"); } catch {}
+        localStorage.setItem("nokmel-merchant-appearance", "system");
       });
       await page.emulateMedia({ colorScheme: "dark" });
       await page.waitForTimeout(150);

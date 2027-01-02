@@ -372,6 +372,14 @@ export function ProductEditView({
     } catch (caught) {
       if (startEpoch !== getUncertainEpoch()) return;
       const code = caught instanceof Error ? caught.message : "internal";
+      if (action === "publish" && caught instanceof ApiClientError && caught.field === "deliveryMessage" && code === "invalid_input") {
+        slot.clear();
+        clearUncertainOperation(holdId, startEpoch);
+        setPreviewOpen(false);
+        setError(locale === "ar" ? "أضف رسالة التسليم واحفظها قبل النشر." : "Add and save a delivery message before publishing.");
+        document.getElementById("delivery")?.dispatchEvent(new Event("delivery-required"));
+        return;
+      }
       const resolution = productEditFailure(code, retrying);
       if (resolution === "unknown") {
         slot.write({ kind: "unknown" });
@@ -414,6 +422,7 @@ export function ProductEditView({
       setError(null);
       setErrorCode("invalid_input");
       setFieldError(!priceMinor ? "priceMinor" : "onHand");
+      event.currentTarget.querySelector<HTMLInputElement>(!priceMinor ? "#product-price" : "#product-stock")?.focus();
       return;
     }
     const imageMediaIds = gallery.beginSave();
@@ -636,8 +645,8 @@ export function ProductEditView({
               {editableName ? (
                 <>
                   <label className={styles.fieldLabel} htmlFor="product-name">
-                    {f.name}
-                  </label>
+                    {f.name}<span aria-hidden="true" className={styles.requiredMark} />
+                </label>
                   <input
                     id="product-name"
                     className={styles.fieldControl}
@@ -690,7 +699,7 @@ export function ProductEditView({
             <div className={styles.fieldRow}>
               <div className={styles.fieldGroup}>
                 <label className={styles.fieldLabel} htmlFor="product-price">
-                  {copy.price} (<bdi>{currencyName}</bdi>)
+                  {copy.price} (<bdi>{currencyName}</bdi>)<span aria-hidden="true" className={styles.requiredMark} />
                 </label>
                 <input
                   id="product-price"
@@ -713,8 +722,8 @@ export function ProductEditView({
               {trackingEnabled ? (
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="product-stock">
-                    {v2Copy.totalOnHandLabel}
-                  </label>
+                    {v2Copy.totalOnHandLabel}<span aria-hidden="true" className={styles.requiredMark} />
+                </label>
                   <input
                     id="product-stock"
                     className={styles.fieldControl}
@@ -853,8 +862,8 @@ export function ProductEditView({
 
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel} htmlFor="product-slug">
-                    {copy.slug}
-                  </label>
+                    {copy.slug}<span aria-hidden="true" className={styles.requiredMark} />
+                </label>
                   <input
                     id="product-slug"
                     className={styles.fieldControl}

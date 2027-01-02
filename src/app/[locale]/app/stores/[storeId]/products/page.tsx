@@ -1,10 +1,9 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { database } from "@/db/client";
-import { catalogCopy } from "@/i18n/catalog";
+import { catalogLanguage } from "@/ui/merchant-v2/catalog/course-copy";
 import { identityCopy } from "@/i18n/identity";
 import { isLocale } from "@/i18n/locale";
-import { merchantV2CatalogCopy } from "@/i18n/merchant-v2-catalog";
 import {
   listCategories,
   listMerchantProducts,
@@ -69,8 +68,7 @@ export default async function MerchantProductsPage({
     throw error;
   }
 
-  const copy = catalogCopy[locale];
-  const v2Copy = merchantV2CatalogCopy[locale];
+  const { copy, v2Copy } = catalogLanguage(locale, settings.settings, Boolean(settings.settings.automaticDeliveryDefault));
   const identity = identityCopy[locale];
   const viewer = !isMerchantWriter(settings.access.role);
   if (creating && viewer) redirect(productsHref);
@@ -80,7 +78,7 @@ export default async function MerchantProductsPage({
 
   return (
     <div className={catalogStyles.stack}>
-      {creating ? (
+      {creating && query.guided !== "launch" ? (
         <Link className={`${catalogStyles.backLink} workspace-back`} href={query.guided === "launch" ? `/${locale}/app/stores/${storeId}?setup=guide` : listHref}>
           <MerchantIcon name={locale === "ar" ? "chevronEnd" : "chevronStart"} size={18} />
           <span>{copy.products.backToProducts}</span>
@@ -94,6 +92,7 @@ export default async function MerchantProductsPage({
 
       {creating ? (
         <ProductCreateView
+          digital={settings.settings.automaticDeliveryDefault}
           guided={query.guided === "launch"}
           key={`${principal.userId}:${storeId}`}
           listContext={listContext}
