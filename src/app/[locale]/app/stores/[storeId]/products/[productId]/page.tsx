@@ -121,7 +121,7 @@ export default async function ProductEditPage({
         errors={identity.errors}
         disabled={access.storeStatus === "suspended" || !isMerchantWriter(access.role)}
       />
-      {delivery && <ProductDeliveryForm completing={completing} initial={delivery} storeId={storeId} productId={productId} locale={locale} csrf={csrf}
+      {delivery && <ProductDeliveryForm draft={product.status === "draft"} completing={completing} initial={delivery} storeId={storeId} productId={productId} locale={locale} csrf={csrf}
         disabled={access.storeStatus === "suspended" || product.status === "archived"} />}
     </div>
   );

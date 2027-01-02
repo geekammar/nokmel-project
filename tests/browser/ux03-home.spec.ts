@@ -954,6 +954,7 @@ test("course setup skips shipping, validates required inputs and publishes the s
   await expect(message).toBeVisible();
   await message.fill("Welcome to the course");
   await page.getByRole("button", { name: "Save delivery settings" }).click();
+  await expect(page.locator("#delivery")).toHaveAttribute("data-saved-revision", "1");
   await page.getByRole("button", { name: "Go to publish button" }).click();
   await page.locator('[data-merchant-v2="m20-publish-button"]').click();
   await expect(page.locator('[data-merchant-v2="m20-publish-button"]')).toHaveCount(0);
