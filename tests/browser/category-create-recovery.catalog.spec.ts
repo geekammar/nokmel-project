@@ -41,7 +41,10 @@ test("R05 category create reads before retrying identical frozen intent when the
     if (request.method() === "GET") {
       expect(request.headers()[CATEGORY_CREATE_RECEIPT_HEADER]).toBe(body?.operationKey);
       expect(request.headers()[CATEGORY_CREATE_EXPECTED_HEADER]).toBe(createHash("sha256").update(JSON.stringify([null, "", name, true])).digest("hex"));
-      const response = await route.fetch();
+      // Allow one transient Playwright transport reset on this receipt GET only.
+      // The deliberate lost POST and explicit, same-key retry remain untouched.
+      const response = await route.fetch({ maxRetries: 1 });
+      expect(response.status()).toBe(200);
       expect(response.headers()["cache-control"]).toBe("no-store");
       expect(await response.json()).toEqual({ category: null });
       await route.fulfill({ response });
